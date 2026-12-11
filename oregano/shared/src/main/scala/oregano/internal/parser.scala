@@ -208,7 +208,13 @@ private lazy val atom = nonCapture | capture | lit | quote | propEsc | (Dot from
             case Some(Some(m))          => Right((r: Regex) => Between(r, n, m))
         }
     }) <~ notFollowedBy('?') // `a{2,3}?` is lazy in java: reject it rather than mis-read it as `(a{2,3})?`, which accepts "a"
-    lazy val postfixOps = '*' #> Rep0.apply <|> '+' #> Rep1.apply <|> '?' #> Opt.apply <|> countedRep
+    // `a*?`, `a+?`, `a??` are lazy quantifiers in java. Oregano has no laziness, and reading
+    // them as the greedy `(a*)?` is not a conservative approximation -- it changes the
+    // language, since `a+?b` would then accept "b" -- so they are rejected outright, the same
+    // way `{n,m}?` is rejected just above.
+    lazy val postfixOps = atomic(
+        '*' #> Rep0.apply <|> '+' #> Rep1.apply <|> '?' #> Opt.apply <|> countedRep
+    ) <~ notFollowedBy('?')
     lazy val predefinedEsc: Parsley[Regex] = atomic('\\' ~> predefined)
 lazy val predefined: Parsley[Regex] = choice[Regex](
         // zero-width assertions (java: `\b`/`\B` are Bound, `\A` is Begin, `\z` is End, `\Z` is

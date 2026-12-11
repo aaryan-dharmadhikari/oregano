@@ -190,10 +190,10 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     if (!m.matches()) "no match"
     else (0 to m.groupCount()).map(i => s"$i=${Try((m.start(i), m.end(i))).getOrElse("unset")}").mkString(" ")
 
-  it should "agree with java's lookingAt on the prefix semantics of CPSMatcher.find" in {
+  it should "agree with java's find on CPSMatcher.find (leftmost match anywhere)" in {
     // Invariant 1's prefix half. Everything else here is full match (anchored both
     // ends); `CPSMatcher.find` runs with `anchorEnd = false`, i.e. prefix semantics,
-    // and it is the function behind the macro's `findPrefixOf`. java's `lookingAt`
+    // and it implements `Matcher.find`: leftmost match, from any start position. java's `find`
     // is the matching oracle: leftmost, greedy, but not required to reach the end.
     import java.util.regex.{Pattern as JPattern}
     forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
@@ -201,8 +201,8 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       val jp = Try(JPattern.compile(re))
       if (pr.isDefined && jp.isSuccess) {
         val (parsed, _) = pr.get
-        val expect = Try { val m = jp.get.matcher(in); m.lookingAt() }.getOrElse(false)
-        withClue(s"regex='$re' input='$in' java(lookingAt)=$expect\n") {
+        val expect = Try { val m = jp.get.matcher(in); m.find() }.getOrElse(false)
+        withClue(s"regex='$re' input='$in' java(find)=$expect\n") {
           CPSMatcher.find(parsed.pattern, parsed.groupCount, in) shouldBe expect
         }
       } else succeed
