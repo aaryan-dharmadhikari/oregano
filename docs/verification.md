@@ -388,8 +388,9 @@ doubling, against a bound of 8):
 | `(a\|a)*b` | 94.9 | 189.1 | 389.1 | 1.99 | 2.06 |
 
 Invariant 5 was green on the first run for all 14 families, both sweeps (boolean
-and capture slots) — including the four families whose bodies the router sends
-down the Backoffs fast-path and the ten it sends down the recursive path.
+and capture slots) — including the five families whose bodies the router sends
+down the Backoffs fast-path (`(ab)*c`, `(?:ab)*c`, `(ab)+c`, `(abc)*d`, `a*b`) and
+the nine it sends down the recursive path.
 
 **These numbers are not reproducible on demand, and the table above should not be
 quoted as a speed.** The build box runs one `taskset -c 0` job at a time but other
