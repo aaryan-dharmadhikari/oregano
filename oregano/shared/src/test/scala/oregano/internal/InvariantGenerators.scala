@@ -16,7 +16,8 @@ import org.scalacheck.Gen
   * Scala Native.
   *
   * The alphabet is `{a, b, c}` and the pattern subset is the one `PatternBuilder`
-  * accepts: literals, `[abc]` classes, `|`, concatenation, `*`, `+`, capturing
+  * accepts: literals, `[abc]` classes (plus negation `[^…]`, ranges `[a-c]` and the
+  * predefined `\d \D \w \W \s \S`), `.`, `|`, concatenation, `*`, `+`, capturing
   * `(…)` and non-capturing `(?:…)`. `?`, `{n,m}`, lazy quantifiers, anchors,
   * lookaround, backreferences and `\p{…}` are outside it — most are rejected
   * outright by the parser or `PatternBuilder` (see the Exclusions section of
@@ -31,13 +32,31 @@ object InvariantGenerators {
   private val classG: Gen[String] =
     Gen.nonEmptyListOf(charG).map(cs => cs.distinct.sorted.mkString("[", "", "]"))
 
+  /** Class syntax beyond plain sets: negation and ranges. Over the `{a, b, c}`
+    * alphabet these are semantically redundant with `classG` (there is nothing
+    * outside the alphabet to negate into), but they exercise the *parser* and the
+    * `PatternBuilder` lowering, which is where a class bug would live. */
+  private val classSyntaxG: Gen[String] = Gen.oneOf(
+    "[^abc]", "[^a]", "[^bc]", "[a-c]", "[a-b]", "[b-c]", "[a-cb]"
+  )
+
+  /** Atoms with semantics that do not depend on the alphabet: `.` matches any
+    * single non-newline character and the inputs never contain a newline, so on
+    * this domain `.` is exactly "one character". The predefined classes are
+    * included deliberately even though `\d`, `\w` and `\s` match nothing over
+    * `{a, b, c}` — the empty-class path is worth covering, and their negations
+    * match everything. */
+  private val anyCharG: Gen[String] = Gen.oneOf(".", "\\D", "\\W", "\\S", "\\d", "\\w", "\\s")
+
   private def atomG(d: Int): Gen[String] =
-    if (d <= 0) Gen.oneOf(litG, classG)
+    if (d <= 0) Gen.oneOf(litG, classG, anyCharG, classSyntaxG)
     else Gen.frequency(
       3 -> litG,
       2 -> classG,
       2 -> regexG(d - 1).map(r => s"($r)"),
-      1 -> regexG(d - 1).map(r => s"(?:$r)")
+      1 -> regexG(d - 1).map(r => s"(?:$r)"),
+      1 -> anyCharG,
+      1 -> classSyntaxG
     )
 
   private def quantG(d: Int): Gen[String] =
@@ -56,12 +75,6 @@ object InvariantGenerators {
   /** An input over the same alphabet, at most 6 characters. */
   val genInput: Gen[String] =
     for { n <- Gen.choose(0, 6); cs <- Gen.listOfN(n, charG) } yield cs.mkString
-
-  /** The same pattern generator restricted to alternation-free patterns. This is the
-    * sub-domain on which the linear engine is verified to agree with `java`
-    * (see `docs/verification.md` §1: `RE2Machine` drops lower-priority alternatives
-    * when an earlier alternative reaches `MATCH` before end-of-input). */
-  val genRegexAltFree: Gen[String] = genRegex.suchThat(!_.contains("|"))
 
   /** Every string over `alphabet` of length `0 to maxLen`, in shortlex order.
     * Used by the exhaustive (non-sampled) completeness suites. */

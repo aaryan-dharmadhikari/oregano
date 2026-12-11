@@ -113,21 +113,32 @@ three unrelated control structures (an explicit choice-point stack, staged
 continuations, a Pike/Thompson thread list), so agreement pins down the lowering,
 the greedy/leftmost-first precedence rules and the anchoring convention at once.
 
-**Domain.** Patterns: literals over `{a, b, c}`, `[…]` classes of those
-characters, `|`, concatenation, `*`, `+`, capturing `(…)` and non-capturing
-`(?:…)`, nesting depth ≤ 2, length ≤ 30. Inputs: ≤ 6 characters over `{a, b, c}`
-for the sampled properties, plus the 8 fixed long inputs above. 300 cases per
-property.
+**Domain.** Patterns: literals over `{a, b, c}`; character classes as plain sets
+`[abc]`, negations `[^…]` and ranges `[a-c]`; the predefined classes
+`\d \D \w \W \s \S`; `.`; `|`; concatenation; `*`; `+`; capturing `(…)` and
+non-capturing `(?:…)`; nesting depth ≤ 2; length ≤ 30. Inputs: ≤ 6 characters
+over `{a, b, c}` for the sampled properties, plus the 8 fixed long inputs above.
+300 cases per property.
+
+The generator is checked to be productive rather than assumed so: 4,000 draw
+attempts yield 3,463 patterns (the rest are dropped by `suchThat`), and **all
+3,463 compile** — the front end accepts every one, so no case is silently skipped
+as unparseable. Among them `.` occurs 234 times, a predefined-class escape 1,144
+times, a negated class 581 times, `|` 918 times and a capturing group 1,659 times.
 
 **Exclusions.** `?`, `{n,m}` and lazy quantifiers are outside the domain because
 the parser (`parser.scala`) has no postfix production for them; `^`, `$`, `\b`,
 lookaround, backreferences and named groups likewise have no production, so they
-cannot reach an engine through the string API at all. `.` and the predefined
-classes (`\d \w \s` and negations) *are* supported but are **not** generated, so
-agreement on them is not established here (they are covered piecemeal by
-`RuntimeLinearMatcherTests_*` and `RegexPropertyTests`). Character classes with
-ranges, negation or `&&` intersection are supported but also not generated.
-Capture values are not compared in this suite (only verdicts) — see invariant 2.
+cannot reach an engine through the string API at all. `&&` class intersection is
+supported by the parser but not generated.
+
+Two consequences of the alphabet deserve stating rather than glossing. First,
+`.` is only tested as "matches exactly one non-newline character" — inputs never
+contain a newline, so the `.`-versus-`\n` case is not covered. Second, `\d`, `\w`
+and `\s` match nothing over `{a, b, c}`, so what is verified for them is the
+*mismatch* path (and, via `\D \W \S`, the match path of an all-set class); that
+`\d` matches `'5'` is not tested here. Capture values are not compared in this
+suite (only verdicts) — see invariant 2.
 
 ### 1.1 Known violation: `RE2Machine` discards lower-priority alternatives
 
@@ -443,6 +454,28 @@ in isolation; the response is to re-run on an idle box, never to raise the bound
 The invariant that holds is the *bound*, not any
 particular microsecond count; if these ever become a quoted performance claim they
 must be re-measured with the JMH harness under `benchmark/`, not with ScalaTest.
+
+### 6.1 Beyond the five suites
+
+Three checks were run to make sure the suites mean what the document says they
+mean, rather than only that they pass in one configuration:
+
+- **Whole test task, JVM.** `oregano/test` in the worktree: 146 tests, 0 failed,
+  1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
+  2 pending — 5.8 s. The five suites coexist with the repo's existing 140-odd
+  tests and add no measurable wall-clock.
+- **The three shared suites on Scala.js.** `oreganoJS/testOnly` of
+  `CaptureSanityProperties`, `DeterminismProperties` and
+  `BackoffsCompletenessProperties`: 8 tests, 0 failed — 2.7 s of test time after a
+  96 s compile. This is evidence for the "no platform dependency" claim in the
+  header, and it is the *only* evidence for it: Scala Native was not run here.
+- **Generator productivity.** 3,463 of 3,463 generated patterns compile (see §1
+  Domain), so the agreement properties are not passing vacuously over a domain of
+  unparseable patterns.
+
+What none of these establish: cross-*backend* agreement (JVM vs JS verdicts are
+not compared to each other, only each to its own oracle), and nothing about Scala
+Native beyond "the code carries no JVM-specific requirement".
 
 ## 7. What this document does not establish
 
