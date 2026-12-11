@@ -144,7 +144,7 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
     succeed
   }
 
-  it should "report the same verdict on a reused RE2Machine after a call that threw" in pendingUntilFixed {
+  it should "report the same verdict on a reused RE2Machine after a call that threw" in {
     // Found by the property above and pinned so it cannot regress silently: a call that
     // throws `bad inst: EMPTY_WIDTH` leaves the machine's first queue populated, so the
     // next call on the same instance finds the slot already occupied, skips the
@@ -154,8 +154,10 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
     //   call 2 on "a" -> false      <- silently answers where it must throw
     //   call 3 on ""  -> throw(bad inst: EMPTY_WIDTH)
     //
-    // Either the zero-width instructions need an RE2 lowering, or `matches` must clear
-    // its queues when an exception escapes. See `docs/verification.md` §1.3.
+    // Fixed by clearing both queues when an exception escapes `matches` (RE2Machine.scala),
+    // so a machine that threw once throws again on the same program rather than answering.
+    // The real repair is still an RE2 lowering for the zero-width instructions; until then
+    // "throws consistently" is the contract, and this is what holds it.
     val pr = Pattern.compile("\\A")
     val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
     val machine = RE2Machine(prog)

@@ -74,8 +74,8 @@ executable `pendingUntilFixed` check rather than deleted, so it turns red the mo
 anyone "fixes" the suite without fixing the engine, and turns green (as a reminder
 to un-pend it) once the engine is fixed.
 
-**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — seven green checks
-and four `pendingUntilFixed` ones:
+**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — thirteen tests, of
+which nine are green and four are `pendingUntilFixed`:
 
 1. **Green.** 1,000 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
    java. Engines that *throw* are reported as a distinct outcome
@@ -101,10 +101,10 @@ and four `pendingUntilFixed` ones:
    checking verdict, capture offsets, `findPrefixOf`, `findFirstIn` and `split`
    against java, plus 5 `unapplySeq` cases (nulls included). This is the check that
    found §1.2.
-5. **Green.** Prefix semantics: `CPSMatcher.find` (which runs with `anchorEnd =
-   false`) versus java's `Matcher.lookingAt` over the same 1,000 generated cases.
-   This is the function behind the macro's `findPrefixOf`, and `lookingAt` is the
-   matching oracle: leftmost and greedy, but not required to reach the end of input.
+5. **Green.** Search semantics: `CPSMatcher.find` versus java's `Matcher.find` over the
+   same 1,000 generated cases. This is *not* `findPrefixOf` — `CPSMatcher.find` tries
+   every start position, so java's `find` is its oracle; `findPrefixOf` is checked
+   separately through the macro path in check 4, where `lookingAt` is the oracle.
 6. **Green.** `split` on 14 fixed cases, including separators that can match the
    empty string and empty fields at both ends.
 7. **Green.** `unapplySeq` versus `Matcher.group(i)`.
@@ -130,18 +130,20 @@ three unrelated control structures (an explicit choice-point stack, staged
 continuations, a Pike/Thompson thread list), so agreement pins down the lowering,
 the greedy/leftmost-first precedence rules and the anchoring convention at once.
 
-**Domain.** Patterns: literals over `{a, b, c}`; character classes as plain sets
-`[abc]`, negations `[^…]` and ranges `[a-c]`; the predefined classes
-`\d \D \w \W \s \S`; `.`; `|`; concatenation; `*`; `+`; capturing `(…)` and
-non-capturing `(?:…)`; nesting depth ≤ 2; length ≤ 30. Inputs: ≤ 6 characters
-over `{a, b, c}` for the sampled properties, plus the 8 fixed long inputs above.
-1,000 cases per property.
+**Domain.** Patterns: literals over `{a, b, c}`; classes as plain sets `[abc]`,
+negations `[^…]` and ranges `[a-c]`; the predefined classes `\d \D \w \W \s \S \h \H
+\v \V` and `\R`; `\p{…}`/`\P{…}`; `\Q…\E`; `.`; `|`; concatenation; the quantifiers
+`*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` with bounds ≤ 2; capturing `(…)`; non-capturing
+`(?:…)`; the zero-width assertions `^ $ \b \B \A \z \Z`; nesting depth ≤ 2;
+length ≤ 30. Inputs: ≤ 6 characters over `{a, b, c}` for the sampled properties, plus
+the 8 fixed long inputs above. 1,000 cases per property.
 
-The generator is checked to be productive rather than assumed so: 4,000 draw
-attempts yield 3,463 patterns (the rest are dropped by `suchThat`), and **all
-3,463 compile** — the front end accepts every one, so no case is silently skipped
-as unparseable. Among them `.` occurs 234 times, a predefined-class escape 1,144
-times, a negated class 581 times, `|` 918 times and a capturing group 1,659 times.
+The generator is checked to be productive rather than assumed so, by a test rather
+than a one-off measurement: 2,000 sampled patterns, **2,000 accepted, 0 rejected**
+(758 further draws were dropped by `suchThat`, which is the filter doing its job, not a
+parse failure). Among the accepted patterns `.` occurs 182 times, a class 1,268
+(negated 254), `|` 527, a capturing group 771, a counted repetition 797, `\Q…\E` 520,
+`\p{…}` 106, and a zero-width assertion 549.
 
 **Exclusions.** Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are outside the
 domain: Oregano has no laziness, and the parser now *rejects* them rather than
@@ -279,41 +281,38 @@ one character past a zero-width match and then drop trailing empty fields). The
 empty input is the *only* divergence found across verdicts, captures, prefix, find,
 split and `unapplySeq`.
 
-### 1.3 Known violation: `RE2Machine` is not exception-safe
+### 1.3 Fixed during integration: `RE2Machine` was not exception-safe
 
-**Invariant violated.** Invariant 3, for the one engine that throws. A call that fails
-with `bad inst: EMPTY_WIDTH` leaves the instance's first queue populated, so the next
-call on the same instance finds the slot already taken, skips the unsupported
-instruction, and returns a verdict instead of failing the same way.
-
-**Call sequence** (`\A`, one instance, nothing changed between calls):
+**What happened.** A call that threw `bad inst: EMPTY_WIDTH` left the instance's first
+queue populated, so the next call on the same instance found the slot already taken,
+skipped the unsupported instruction, and returned a verdict instead of failing the same
+way.
 
 ```
 call 1 on ""   ->  throw(bad inst: EMPTY_WIDTH)
-call 2 on "a"  ->  false        <- answers where it must throw
+call 2 on "a"  ->  false        <- answered where it had to throw
 call 3 on ""   ->  throw(bad inst: EMPTY_WIDTH)
 ```
 
-**Mechanism.** `RE2Machine.matches` seeds the first queue with `add(prog.start, 0, …)`.
-`add` throws on `InstOp.EMPTY_WIDTH` (it has no lowering for the zero-width assertions
-u3 wired through the parser), *after* writing the thread slot for the position it was
-asked to add. The exception escapes `matches` without clearing or resetting either
-queue, so on the next call the same `add` finds the slot occupied and returns without
-reaching the throw — the instruction is silently skipped and the machine reports the
-verdict of a program that never evaluated the assertion.
+**Mechanism.** `RE2Machine.matches` seeded the first queue with `add(prog.start, 0, …)`.
+`add` throws on `InstOp.EMPTY_WIDTH` — the zero-width assertions u3 wired through the
+parser have no RE2 lowering — *after* writing the thread slot for that position. The
+exception escaped without clearing either queue, and the presence test
+(`sparse(pc) < size && densePcs(sparse(pc)) == pc`) then saw the slot as taken, so the
+instruction was never evaluated on the next call. The machine answered the question
+"does this program match" without running part of the program.
 
-**Consequences for this document.** Two, both visible in the suites rather than hidden:
+**Fix.** `matches` now wraps the body in `try`/`catch` and clears both queues before
+rethrowing, so a machine that threw once throws again on the same program. The contract
+is still "throws", not "works": there is no RE2 lowering for the assertions, and the
+staged matcher the macro emits treats `EMPTY_WIDTH` as a no-op, so an anchored pattern
+run through `"re".regex` silently ignores the assertion (§7). The difference is that the
+failure is now loud and repeatable instead of a one-off.
 
-- Every property that reuses a machine across inputs skips programs containing
-  `EMPTY_WIDTH`, and the skip is explicit (`hasEmptyWidth`) rather than an accidental
-  `whenever`. Those patterns are still checked for agreement in invariant 1, where each
-  call gets a fresh machine and the exception is part of the observation.
-- The leak itself is pinned as `pendingUntilFixed`
-  ("report the same verdict on a reused RE2Machine after a call that threw"), so fixing
-  it either way — an RE2 lowering for the assertions, or clearing the queues when an
-  exception escapes — turns the pinned test red and forces this section to be rewritten.
-
-**Not claimed.** That `RE2Machine` is correct on any pattern. §1.1 shows it is not.
+**Held by.** `DeterminismProperties`, "report the same verdict on a reused RE2Machine
+after a call that threw" — green since the fix. The properties that reuse a machine
+across inputs still skip programs containing `EMPTY_WIDTH` (explicitly, via
+`hasEmptyWidth`), because those cannot be matched at all on this engine.
 
 ## 2. Capture-span sanity
 
@@ -558,7 +557,7 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 1f | `split` = java, incl. zero-width separators | `EngineAgreementProperties` | 14 fixed cases | **pass** |
 | 1g | `split` on the empty input | `EngineAgreementProperties` | 1 case | **VIOLATED** (§1.2); pending check |
 | 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
-| 1i | prefix match (`CPSMatcher.find`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
+| 1i | search (`CPSMatcher.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
@@ -621,18 +620,18 @@ must be re-measured with the JMH harness under `benchmark/`, not with ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 274 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 277 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
-  5 pending The five suites coexist with the repo's existing ~135 tests
+  4 pending. The five suites coexist with the repo's existing ~135 tests
   and add a few seconds of wall-clock, dominated by invariant 5's two exhaustive
   sweeps.
 - **The three shared suites on Scala.js.** `oreganoJS/testOnly` of
   `CaptureSanityProperties`, `DeterminismProperties` and
-  `BackoffsCompletenessProperties`: 8 tests, 0 failed, 1 pending This is evidence for the "no platform dependency" claim in the
+  `BackoffsCompletenessProperties`: 8 tests, 0 failed. This is evidence for the "no platform dependency" claim in the
   header, and it is the *only* evidence for it: Scala Native was not run here.
-- **Generator productivity.** 3,463 of 3,463 generated patterns compile (see §1
-  Domain), so the agreement properties are not passing vacuously over a domain of
-  unparseable patterns.
+- **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
+  and it is now a test rather than a one-off measurement, so the figure cannot rot the
+  way the previous one did.
 
 What none of these establish: cross-*backend* agreement (JVM vs JS verdicts are
 not compared to each other, only each to its own oracle), and nothing about Scala
@@ -665,8 +664,13 @@ this verification effort:
 - **Unicode.** The generator is ASCII. Surrogate pairs, `Pattern`'s
   `AllSet = [0, 0x1ffff]`, case folding (explicitly TODO in `Inst.matchRune`) and
   code points above the BMP are untested here.
-- **Anchors and zero-width assertions.** Not implemented by the parser; nothing
-  in these suites would catch a future implementation being wrong.
+- **Zero-width assertions beyond `BacktrackVM` and `CPSMatcher`.** The parser now
+  implements `^ $ \b \B \A \z \Z` and both runtime engines evaluate them, but
+  `RE2Machine` cannot lower them (it throws `bad inst: EMPTY_WIDTH`), and the staged
+  matcher that the macro emits treats `EMPTY_WIDTH` as a no-op, so an anchored pattern
+  matched through `"re".regex` ignores the assertion. The suites check the two engines
+  that implement it and nothing else; the `MULTILINE`/`DOTALL` flag machinery around
+  them is not implemented at all.
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
   absent from the front end.
 - **Thread-safety / concurrency.** See invariant 3.

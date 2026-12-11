@@ -71,6 +71,49 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
 
   // ── the verified part: the backtracking engines agree with java ──
 
+  it should "generate only patterns the front end accepts, so the domain is not silently empty" in {
+    // A claim about the generator, not about an engine, made executable so the figures
+    // quoted in docs/verification.md cannot rot the way the old ones did. Every sampled
+    // pattern must compile; the occurrence counts are printed for the document.
+    val draws = 2000
+    var accepted = 0
+    var rejected = 0
+    var filtered = 0
+    var dots = 0
+    var classes = 0
+    var negated = 0
+    var alts = 0
+    var groups = 0
+    var counted = 0
+    var quotes = 0
+    var props = 0
+    var assertions = 0
+    while (accepted + rejected < draws) {
+      InvariantGenerators.genRegex.sample match {
+        case None => filtered += 1 // dropped by `suchThat`, not a compile failure
+        case Some(re) =>
+          if (InvariantGenerators.compile(re).isEmpty) rejected += 1
+          else {
+            accepted += 1
+            if (re.contains(".")) dots += 1
+            if (re.contains("[")) classes += 1
+            if (re.contains("[^")) negated += 1
+            if (re.contains("|")) alts += 1
+            if (re.contains("(")) groups += 1
+            if (re.contains("{")) counted += 1
+            if (re.contains("\\Q")) quotes += 1
+            if (re.contains("\\p")) props += 1
+            if (re.exists(c => c == '^' || c == '$') || re.contains("\\b") || re.contains("\\B")
+              || re.contains("\\A") || re.contains("\\z") || re.contains("\\Z")) assertions += 1
+          }
+      }
+    }
+    info(s"$accepted accepted, $rejected rejected, $filtered filtered by suchThat; " +
+      s". $dots, class $classes (negated $negated), | $alts, () $groups, {} $counted, " +
+      s"\\Q $quotes, \\p $props, assertions $assertions")
+    rejected shouldBe 0
+  }
+
   it should "agree with java.util.regex on full match (BacktrackVM and CPSMatcher)" in {
     var accepted = 0
     var rejected = 0

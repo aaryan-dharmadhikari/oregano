@@ -196,7 +196,20 @@ class RE2Machine(val prog: Prog) extends Machine {
         matchedHere
     }
 
-    def matches(input: CharSequence): Boolean = {
+    def matches(input: CharSequence): Boolean =
+        try runMatch(input)
+        catch {
+            case e: Throwable =>
+                // Leave the machine as if no call had happened. `add` throws on the instructions it
+                // cannot lower (the zero-width assertions) *after* writing their slot into the queue,
+                // so without this the next call finds the slot taken, skips the instruction and reports
+                // a verdict that never evaluated it -- see docs/verification.md §1.3.
+                q0.clear()
+                q1.clear()
+                throw e
+        }
+
+    private def runMatch(input: CharSequence): Boolean = {
         var runq = q0
         var nextq = q1
         var pos = 0
