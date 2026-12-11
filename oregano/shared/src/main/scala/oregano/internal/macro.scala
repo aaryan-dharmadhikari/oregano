@@ -76,7 +76,10 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                     def findFirstIn(source: CharSequence): Option[String] = {
                         val len = source.length
                         var pos = 0
-                        while (pos < len) {
+                        // `<=`, not `<`: java's `find` also tries the position *after* the last
+                        // character, which is where an empty match at the end of input lives,
+                        // and it is the only position that exists on an empty input.
+                        while (pos <= len) {
                             val matchPos = $backtrackingPrefixFinderExpr(pos, source)
                             if (matchPos != -1) return Some(source.subSequence(pos, matchPos).toString)
                             pos += 1
@@ -89,6 +92,9 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                         val len = toSplit.length
                         var pos = 0
                         var lastEnd = 0
+
+                        // java splits the empty input into one empty field, whatever the pattern.
+                        if (len == 0) return Array("")
 
                         while (pos < len) {
                             val matchEnd = $backtrackingPrefixFinderExpr(pos, toSplit)

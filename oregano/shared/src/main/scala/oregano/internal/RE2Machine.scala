@@ -63,6 +63,12 @@ class RE2Machine(val prog: Prog) extends Machine {
     var pool: Array[RE2Thread] = Array.fill(10)(RE2Thread(prog.numCap))
     var poolSize: Int = pool.length
     var matched: Boolean = false
+    /** Thread visits performed since the machine was created. A deterministic proxy for the
+      * work a single match does -- the queue simulation only ever does constant work per
+      * visit -- so "linear in the input" can be asserted without wall-clock timing, which on
+      * a shared core is dominated by scheduling noise. See `LinearScalingProperties`. */
+    private var visits: Long = 0
+    def threadVisits: Long = visits
     var matchcap: Array[Int] = new Array[Int](prog.numCap)
     // note: re2 will match twice, only tracking groups if .group is called: this is an API decision, for simplicity we track all groups
     // if desired, can be set to 2 to prevent tracking all groups
@@ -163,6 +169,7 @@ class RE2Machine(val prog: Prog) extends Machine {
         var j = 0
 
         while (j < runq.size) {
+            visits += 1
             var t = runq.denseThreads(j)
             if (t != null) {
                 val inst = t.inst
@@ -172,11 +179,17 @@ class RE2Machine(val prog: Prog) extends Machine {
                     case InstOp.MATCH =>
                         // copy thread freeing semantics from RE2J, only return true if full match found
                         // in practice, partial matches tracked using t.cap(1), anchors for full matches
+                        // Scala 3: only the first line at this indentation was the body of the `if`,
+                        // so a mid-input MATCH recorded the thread as a full match and cut the
+                        // lower-priority threads behind it -- killing live matches and turning
+                        // `true` into `false` (docs/verification.md §1.1). All four statements are
+                        // inside the guard now: recording a match is a full-match event only at EOF
+                        // when anchoring at the end.
                         if anchorEnd && rune == -1 || !anchorEnd then
-                        t.cap(1) = pos
-                        Array.copy(t.cap, 0, matchcap, 0, ncap)
-                        matchedHere = true
-                        free(runq, j + 1)
+                            t.cap(1) = pos
+                            Array.copy(t.cap, 0, matchcap, 0, ncap)
+                            matchedHere = true
+                            free(runq, j + 1)
 
                     case InstOp.RUNE => addNext = inst.matchRune(rune)
                     case InstOp.RUNE1 => addNext = rune == inst.runes(0)

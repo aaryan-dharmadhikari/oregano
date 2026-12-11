@@ -335,16 +335,18 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     check("(a*)(a)", "aaa", "(a*)(a)".regex)
   }
 
-  it should "find a zero-width match at position 0 of an empty input (known findFirstIn defect)" in {
+  it should "find a zero-width match at position 0 of an empty input" in {
+    // Once the defect: `macro.scala` generated `while (pos < len)`, so on an empty input
+    // the loop never ran and every pattern that matches "" reported no match. The loop
+    // now runs to `pos <= len`, which is also the position java's `find` uses for an
+    // empty match at the end of a non-empty input.
     import oregano.regex
-    pendingUntilFixed {
-      // `macro.scala:76-85` generates `while (pos < len)`, so with `len == 0` the loop
-      // body never runs and any pattern that matches "" reports no match at all.
-      // `findPrefixOf` is unaffected: it calls the prefix finder at position 0 without
-      // a loop, and `java.util.regex.Matcher.find` returns Some("") here.
-      assert(".*".regex.findFirstIn("") == Some(""), "findFirstIn(\"\") should be Some(\"\") for .*")
-      assert("a*".regex.findFirstIn("") == Some(""), "findFirstIn(\"\") should be Some(\"\") for a*")
-    }
+    ".*".regex.findFirstIn("") shouldBe Some("")
+    "a*".regex.findFirstIn("") shouldBe Some("")
+    "a".regex.findFirstIn("") shouldBe None
+    // java's find is leftmost: on "ba", `a*` matches the empty string at position 0, not
+    // the "a" at position 1 -- checked against java rather than assumed
+    "a*".regex.findFirstIn("ba") shouldBe Some("")
   }
 
   it should "split like java.util.regex on separators that match non-empty text" in {
@@ -381,14 +383,12 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     }
   }
 
-  it should "split the empty input into one empty field (known defect)" in {
+  it should "split the empty input into one empty field" in {
+    // java splits "" into one empty field whatever the pattern; `split` now says so
+    // before the scan, instead of falling through to an empty array.
     import oregano.regex
-    pendingUntilFixed {
-      // Same root cause as §1.2: `macro.scala` emits `while (pos < len)`, so the
-      // no-match fallback never runs for an empty input and the result is an empty
-      // array instead of java's single empty field.
-      assert(",".regex.split("").toList == List(""), "split(\"\") should be List(\"\")")
-    }
+    ",".regex.split("").toList shouldBe List("")
+    "a*".regex.split("").toList shouldBe List("")
   }
 
   it should "return the same unapplySeq groups as java, nulls included" in {
@@ -438,34 +438,39 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
 
   // ── the known violation, kept executable ──
 
-  it should "reproduce the known RE2Machine queue-cut defect (two minimal counterexamples)" in {
-    pendingUntilFixed {
-      // (1) alternation: the left alternative matches the proper prefix "a"; when it
-      // reaches MATCH at position 1 (before end-of-input) the engine cuts the queue,
-      // discarding the right alternative, which would have matched the whole input.
-      val _ = assert(
-        RE2Machine(InvariantGenerators.compileProg("a|ab").get._2).matches("ab"),
-        "RE2Machine dropped the right alternative of a|ab on \"ab\""
-      )
-      // (2) no alternation at all: the same cut, reached through nested loops.
-      val _ = assert(
-        RE2Machine(InvariantGenerators.compileProg("b*(([b][a]))*").get._2).matches("ba"),
-        "RE2Machine dropped the thread that consumes \"a\" in b*(([b][a]))* on \"ba\""
-      )
-    }
+  it should "run the two former queue-cut counterexamples correctly" in {
+    // These are the cases that falsified the engine before the queue-cut fix: in both,
+    // the first alternative reaches MATCH before end of input and the lower-priority
+    // threads behind it hold the only full match. `free(runq, j + 1)` used to run
+    // outside the anchor guard, so those threads were killed and the verdict was false.
+    val a = RE2Machine(InvariantGenerators.compileProg("a|ab").get._2)
+    val b = RE2Machine(InvariantGenerators.compileProg("b*(([b][a]))*").get._2)
+    withClue("a|ab on \"ab\": ") { a.matches("ab") shouldBe true }
+    withClue("b*(([b][a]))* on \"ba\": ") { b.matches("ba") shouldBe true }
+    // and the cases that must still reject
+    withClue("a|ab on \"a\": ") { a.matches("a") shouldBe true }
+    withClue("a|ab on \"ac\": ") { a.matches("ac") shouldBe false }
   }
 
-  it should "agree with java.util.regex in RE2Machine on the full generated domain (known violation)" in {
-    pendingUntilFixed {
-      forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
-        observe(re, in).foreach { (_, _, re2, jre) =>
-          withClue(s"regex='$re' input='$in' java=$jre re2=$re2\n") {
-            // The other two engines are asserted by the suite's green checks, so a
-            // failure here is a RE2Machine disagreement, not a VM/CPS regression.
-            re2 shouldBe Right(jre)
-          }
+  it should "agree with java.util.regex in RE2Machine on the generated domain without assertions" in {
+    // The whole generated domain, minus the one construct RE2Machine cannot lower: the
+    // zero-width assertions throw `bad inst: EMPTY_WIDTH` there (docs/verification.md
+    // §1.3), and they are the only reason this check is not the full domain. Sampling is
+    // the same generator and the same 1,000 cases as invariant 1's other properties.
+    var checked = 0
+    var skipped = 0
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      observe(re, in).foreach { (_, _, re2, jre) =>
+        re2 match {
+          case Left(msg) if msg.contains("EMPTY_WIDTH") => skipped += 1
+          case _ =>
+            checked += 1
+            withClue(s"regex='$re' input='$in' java=$jre re2=$re2\n") {
+              re2 shouldBe Right(jre)
+            }
         }
       }
     }
+    info(s"RE2Machine agreed on $checked cases, skipped $skipped with assertions")
   }
 }

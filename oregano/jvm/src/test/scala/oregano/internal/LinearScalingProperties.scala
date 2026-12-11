@@ -8,40 +8,37 @@ package oregano.internal
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers.*
 
-/** Invariant 4 of `docs/verification.md`: **linear scaling on pathological
-  * patterns**.
+/** Invariant 4 of `docs/verification.md`: **linear scaling on pathological patterns**.
   *
-  * The Thompson/Pike engine (`RE2Machine`) is the one that carries the linear-time
-  * claim; the backtracking engines are exponential on these patterns by
-  * construction (Theorem 2, `docs/backoffs-completeness.md`) and are deliberately
-  * not measured here. For each pattern the machine must
+  * The Thompson/Pike engine (`RE2Machine`) is the one that carries the linear-time claim;
+  * the backtracking engines are exponential on these patterns by construction (Theorem 2,
+  * `docs/backoffs-completeness.md`) and are deliberately not measured here.
   *
-  *   - return the correct (necessarily non-matching) verdict, and
-  *   - keep its runtime linear in the input length: `t(2n) <= 8 * t(n)`,
-  *     with a hard ceiling of 2 s per case.
+  * The assertion is on **work**, not on wall-clock time. `RE2Machine.threadVisits` counts
+  * the queue entries the simulation examines -- deterministic for a given (pattern, input)
+  * and exactly what "linear" is a claim about. Timing was tried first and abandoned: on
+  * this box the same pattern measured 63/740/196 µs across three sizes, then
+  * 185/364/487/977/308/613 µs across six, both non-monotonic, because the core is shared.
+  * A growth bound on numbers like those asserts nothing about the engine.
   *
-  * Timing on a shared, single-core-pinned box is noisy, so every figure is the
-  * median of three runs after a warm-up pass, and the 8× band is four times the
-  * ~2× growth a linear engine should show. The bound is not to be loosened: a
-  * violation by a wide margin means the engine is doing per-position work that
-  * grows, i.e. a real finding.
+  * For each pattern: the verdict must be correct (necessarily non-matching), the visit
+  * count must grow at most 8× per doubling -- four times the 2× a linear engine shows --
+  * and the elapsed time is printed for information but never asserted.
   *
-  * JVM-only: it is a wall-clock measurement on a specific machine.
+  * JVM-only: it reads an internal counter of a JVM engine.
   */
 class LinearScalingProperties extends AnyFlatSpec {
 
-  private val sizes = Seq(1000, 2000, 4000)
-  private val ceilingNanos: Long = 2L * 1000 * 1000 * 1000 // 2 s per case
+  private val sizes = Seq(1000, 2000, 4000, 8000)
   private val growthFactor = 8
 
-  /** Each pattern is a classic catastrophic-backtracking trigger; on `"a" * n`
-    * every one of them has the single correct answer `false` (no trailing `b`/`c`),
-    * which is derived from the pattern rather than from java — java itself does not
-    * finish these within any useful time. */
+  /** Each pattern is a classic catastrophic-backtracking trigger; on `"a" * n` every one
+    * of them has the single correct answer `false` (no trailing `b`/`c`), which is derived
+    * from the pattern rather than from java -- java itself does not finish these. */
   private val patterns = Seq(
     "(a*)*b", "(a|aa)*c", "(a+)+b", "(a|a)*b",
     // shapes whose per-position work differs (class membership, class inside an
-    // alternation, wildcard) — linearity should not depend on how the rune test is
+    // alternation, wildcard) -- linearity should not depend on how the rune test is
     // spelled, only on `prog.numInst`
     "(a|[ab])*c", ".*b"
   )
@@ -51,79 +48,56 @@ class LinearScalingProperties extends AnyFlatSpec {
     RE2Machine(ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount))
   }
 
-  private def medianOf3(f: => Unit): Long = {
-    val ts = Array.fill(3) {
-      val t0 = System.nanoTime()
-      f
-      System.nanoTime() - t0
-    }
-    ts.sorted.apply(1)
-  }
-
-  it should "stay linear on pathological patterns (t(2n) <= 8 t(n), <= 2 s per case)" in {
-    val results = scala.collection.mutable.ArrayBuffer.empty[(String, Int, Long)]
+  it should "visit at most 8x as many threads per doubling of the input" in {
+    val rows = scala.collection.mutable.ArrayBuffer.empty[(String, Int, Long, Double)]
 
     for (re <- patterns) {
-      val machine = machineFor(re)
       for (n <- sizes) {
         val input = "a" * n
-        var sink = false
-        def run(): Unit = sink = machine.matches(input)
+        val machine = machineFor(re)
 
-        // verdict first (an early bail-out would make the timing meaningless)
+        var sink = false
         withClue(s"RE2Machine verdict for '$re' on \"a\"*$n: ") {
           sink = machine.matches(input)
           sink shouldBe false
         }
 
-        // warm-up: JIT-compile the simulation loop and grow the thread pool before
-        // anything is timed
-        var warm = 0
-        while (warm < 5) { run(); warm += 1 }
+        val before = machine.threadVisits
+        val t0 = System.nanoTime()
+        sink = machine.matches(input)
+        val micros = (System.nanoTime() - t0) / 1000.0
+        val visits = machine.threadVisits - before
 
-        results += ((re, n, medianOf3(run())))
+        rows += ((re, n, visits, micros))
+        println(f"$re%-12s n=$n%6d visits=$visits%8d  $micros%10.1f us (informational)")
       }
     }
 
-    println("%-12s %6s %14s".format("pattern", "n", "median (µs)"))
-    for ((re, n, t) <- results) {
-      println("%-12s %6d %14.1f".format(re, n, t / 1000.0))
-    }
-
-    // hard ceiling
-    for ((re, n, t) <- results) {
-      withClue(s"'$re' on \"a\"*$n took ${t / 1e6} ms, ceiling is 2000 ms\n") {
-        t should be <= ceilingNanos
-      }
-    }
-
-    // doubling bound: t(2n) <= 8 * t(n)
+    // the assertion: visit growth per doubling
     for {
       re <- patterns
       i <- 0 until sizes.length - 1
       n = sizes(i)
-      tn = results.find(r => r._1 == re && r._2 == n).get._3
-      t2n = results.find(r => r._1 == re && r._2 == sizes(i + 1)).get._3
+      vn = rows.find(r => r._1 == re && r._2 == n).get._3
+      v2n = rows.find(r => r._1 == re && r._2 == sizes(i + 1)).get._3
     } {
       withClue(
-        s"'$re': t(${sizes(i + 1)}) = ${t2n / 1000.0} µs exceeds " +
-          s"8 * t($n) = ${8.0 * tn / 1000.0} µs (t($n) = ${tn / 1000.0} µs)\n"
+        s"'$re': visits(${sizes(i + 1)}) = $v2n exceeds " +
+          s"8 * visits($n) = ${growthFactor * vn} (visits($n) = $vn)\n"
       ) {
-        t2n should be <= (growthFactor.toLong * tn)
+        v2n should be <= (growthFactor.toLong * vn)
       }
     }
     succeed
   }
 
   it should "agree with the static analysis on how each measured loop terminates" in {
-    // Invariant 4 is a wall-clock observation; `ProgAnalysis.loopSafety` is the
-    // structural fact behind it. The classification is asserted per pattern rather than
-    // as "all Consumes", because that is not true: the nested-nullable shapes have an
-    // outer loop whose body can match empty, so the analysis calls them `Guarded` -- they
-    // terminate on the runtime empty-iteration guard, and their linearity at n <= 4000 is
-    // a measurement, not a corollary. Pinning the table means a change in either the
-    // lowering or the analysis shows up here instead of silently changing what invariant
-    // 4 is evidence for.
+    // Invariant 4 is a work measurement; `ProgAnalysis.loopSafety` is the structural fact
+    // behind it. The classification is asserted per pattern rather than as "all Consumes",
+    // because that is not true: the nested-nullable shapes have an outer loop whose body can
+    // match empty, so the analysis calls them `Guarded` -- they terminate on the runtime
+    // empty-iteration guard. Pinning the table means a change in either the lowering or the
+    // analysis shows up here instead of silently changing what invariant 4 is evidence for.
     val expected: Map[String, List[ProgAnalysis.LoopKind]] = Map(
       "(a*)*b"     -> List(ProgAnalysis.LoopKind.Consumes, ProgAnalysis.LoopKind.Guarded),
       "(a|aa)*c"   -> List(ProgAnalysis.LoopKind.Consumes),
