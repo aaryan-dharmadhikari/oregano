@@ -19,8 +19,10 @@ oregano/testOnly \
 Two suites are JVM-only because they use `java.util.regex` as an oracle
 (`EngineAgreementProperties`) or measure wall-clock time
 (`LinearScalingProperties`); the other three carry no platform dependency and
-live in `oregano/shared/src/test`, so they run on the JVM, Scala.js and Scala
-Native builds. The shared generator lives in
+live in `oregano/shared/src/test`. Of those, the JVM and Scala.js targets were
+executed (§6.1). The `NativePlatform` target exists in `build.sbt` but no clang
+toolchain is installed on the build box, so it was **not** run: "platform
+independent" is a property of the source, not a measured result for Native. The shared generator lives in
 `oregano/shared/src/test/scala/oregano/internal/InvariantGenerators.scala`.
 
 ## Conventions used throughout
