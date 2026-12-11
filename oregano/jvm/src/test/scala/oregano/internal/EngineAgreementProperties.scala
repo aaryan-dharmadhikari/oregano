@@ -190,6 +190,85 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     if (!m.matches()) "no match"
     else (0 to m.groupCount()).map(i => s"$i=${Try((m.start(i), m.end(i))).getOrElse("unset")}").mkString(" ")
 
+  // ── full stack: the public `"re".regex` macro path ──
+
+  it should "agree with java.util.regex through the public String.regex macro" in {
+    // §7 said the public façade was exercised by its own unit suites and not by these
+    // invariants. It is now checked here. `"re".regex` expands to `internal.compileMacro`
+    // and stages `BacktrackingProgMatcher.genMatcher` at compile time, so this is the
+    // real Oregano pipeline end to end: parser -> Pattern -> Prog -> staged matcher,
+    // behind the public `Regex` API. Literal patterns only, because the macro needs
+    // them; that is why this is a fixed corpus and not a property.
+    import java.util.regex.{Pattern as JPattern}
+    import oregano.regex
+
+    def check(re: String, in: String, r: oregano.Regex[?]): Unit = {
+      val jp = JPattern.compile(re)
+      val full = jp.matcher(in)
+      val fullVerdict = full.matches()
+      withClue(s"regex='$re' input='$in' (full match)\n") {
+        r.matches(in) shouldBe fullVerdict
+      }
+      if (fullVerdict) {
+        val caps = r.matchesWithCaps(in)
+        val ncap = parsedGroupCount(re)
+        withClue(s"regex='$re' input='$in' (captures)\n") {
+          caps shouldBe defined
+          val arr = caps.get
+          arr.length shouldBe 2 * ncap
+          var i = 0
+          while (i < ncap) {
+            val jm = jp.matcher(in); jm.matches()
+            val expect = Try((jm.start(i), jm.end(i))).getOrElse((-1, -1))
+            (arr(2 * i), arr(2 * i + 1)) shouldBe expect
+            i += 1
+          }
+        }
+      } else r.matchesWithCaps(in) shouldBe None
+
+      val prefix = Try { val m = jp.matcher(in); if (m.lookingAt()) Some(m.group(0)) else None }.getOrElse(None)
+      withClue(s"regex='$re' input='$in' (findPrefixOf)\n") { r.findPrefixOf(in) shouldBe prefix }
+
+      val first = Try { val m = jp.matcher(in); if (m.find()) Some(m.group(0)) else None }.getOrElse(None)
+      withClue(s"regex='$re' input='$in' (findFirstIn)\n") { r.findFirstIn(in) shouldBe first }
+    }
+
+    // alternation that completes on a prefix — the shape RE2Machine gets wrong (§1.1)
+    check("a|ab", "ab", "a|ab".regex)
+    check("a|ab", "a", "a|ab".regex)
+    // nested loops, no alternation — the second RE2Machine counterexample
+    check("b*(([b][a]))*", "ba", "b*(([b][a]))*".regex)
+    // fixed-width loop, Backoffs fast path, accepting and rejecting
+    check("(ab)*c", "abababc", "(ab)*c".regex)
+    check("(ab)*c", "ababab", "(ab)*c".regex)
+    // optional-looking capture via an alternation, with a group left unset
+    check("(a)|(bc)", "bc", "(a)|(bc)".regex)
+    // classes: plain, negated, range, dot
+    check("[abc]+", "cab", "[abc]+".regex)
+    check("[^ab]+c", "cccc", "[^ab]+c".regex)
+    check("[a-c]*", "abcabc", "[a-c]*".regex)
+    check(".+c", "abc", ".+c".regex)
+    // greedy backtracking that must give characters back
+    check("a*a", "aaaa", "a*a".regex)
+    check("(a*)(a)", "aaa", "(a*)(a)".regex)
+  }
+
+  it should "find a zero-width match at position 0 of an empty input (known findFirstIn defect)" in {
+    import oregano.regex
+    pendingUntilFixed {
+      // `macro.scala:76-85` generates `while (pos < len)`, so with `len == 0` the loop
+      // body never runs and any pattern that matches "" reports no match at all.
+      // `findPrefixOf` is unaffected: it calls the prefix finder at position 0 without
+      // a loop, and `java.util.regex.Matcher.find` returns Some("") here.
+      assert(".*".regex.findFirstIn("") == Some(""), "findFirstIn(\"\") should be Some(\"\") for .*")
+      assert("a*".regex.findFirstIn("") == Some(""), "findFirstIn(\"\") should be Some(\"\") for a*")
+    }
+  }
+
+  /** Java group count for `re`, including group 0, or 1 if java rejects it. */
+  private def parsedGroupCount(re: String): Int =
+    Try(java.util.regex.Pattern.compile(re).matcher("").groupCount() + 1).getOrElse(1)
+
   // ── the linear engine: only fixed corpora, no generated-domain claim ──
 
   // There is deliberately no generated "RE2Machine agrees with java" property here.

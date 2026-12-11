@@ -220,6 +220,35 @@ only. The two `pendingUntilFixed` checks in `EngineAgreementProperties` carry th
 counterexamples; removing the `pendingUntilFixed` call once the engine is fixed
 turns them into enforcement.
 
+### 1.2 Known violation: `findFirstIn` finds nothing in the empty input
+
+**Invariant violated.** The public façade agrees with java on `matches`,
+`matchesWithCaps`, `findPrefixOf` and `findFirstIn` for 12 fixed cases — **except**
+on the empty input:
+
+```
+" .* ".regex.findFirstIn("")  ==  None       java.util.regex.Matcher.find("") == Some("")
+" a* ".regex.findFirstIn("")  ==  None       same
+```
+
+**Mechanism.** `macro.scala:76-85` generates
+
+```scala
+val len = source.length
+var pos = 0
+while (pos < len) { ... prefixFind(pos, source) ... pos += 1 }
+None
+```
+
+so with `len == 0` the body never runs and *no* pattern is reported, including the
+ones that match the empty string. `findPrefixOf` is unaffected: it calls the
+prefix finder at position 0 without a loop, and correctly returns `Some("")`. For
+non-empty inputs the loop does try every start position and zero-width matches are
+found, which is why this stays invisible until the input is empty. The fix is one
+character — `while (pos <= len)` — and is **not** applied here (tests and
+documentation only). A `pendingUntilFixed` check in `EngineAgreementProperties`
+carries it.
+
 ## 2. Capture-span sanity
 
 **Statement.** Every capture array returned by `CPSMatcher.matchesWithCaps` for a
@@ -432,6 +461,8 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 1a | `BacktrackVM` = `CPSMatcher` = java on full match | `EngineAgreementProperties` | 1,000 + 8 long | **pass** |
 | 1b | `RE2Machine` vs java, full generated domain | `EngineAgreementProperties` | 1,000 | **VIOLATED** (§1.1); pending check |
 | 1c | `RE2Machine` counterexamples pinned individually | `EngineAgreementProperties` | 2 minimal cases | **VIOLATED** (§1.1); pending check |
+| 1d | public `String.regex` macro = java (verdict, offsets, `findPrefixOf`, `findFirstIn`) | `EngineAgreementProperties` | 12 fixed cases | **pass** |
+| 1e | the same on the empty input | `EngineAgreementProperties` | 2 patterns | **VIOLATED** (§1.2); pending check |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 300 × 2 |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
@@ -507,13 +538,14 @@ this verification effort:
   alternation);
   the fixed-corpus smoke result in §1 check 2 is the only agreement evidence for it,
   and it covers inputs whose `MATCH` is reachable only at EOF.
-- **Full-stack equivalence.** Only the runtime engines plus a fixed corpus for
-  the staged Prog matcher are covered. The staged *linear* engine is not wired
-  into `Regex` at all (the staging block in `macro.scala` is commented out), so
-  no staged-linear path is claimed to work, let alone verified. The public
-  `Regex` façade, `findPrefixOf`/`findFirstIn`/`split`/`unapplySeq`, and the
-  `String.regex` macro's code path are exercised by their own unit suites, not by
-  these invariants.
+- **Full-stack equivalence.** The `"re".regex` macro path is now covered for
+  `matches`, `matchesWithCaps`, `findPrefixOf` and `findFirstIn` over 12 fixed
+  cases (§1 check 4), with the empty-input exception in §1.2. Not covered:
+  `split`/`unapplySeq`, runtime-built patterns (`Regex.runtime`, which delegates
+  to `scala.util.matching.Regex` and therefore tests Java rather than Oregano),
+  arbitrary compile-time patterns beyond those 12, and the staged *linear* engine,
+  which is not wired into `Regex` at all (the staging block in `macro.scala` is
+  commented out).
 - **Java parity wholesale.** Agreement is asserted for *full-match verdicts* over
   a subset, and capture **text** over a capture-safe subset
   (`RegexPropertyTests`). Java's capture-leak wart means offset-level parity
