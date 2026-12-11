@@ -15,13 +15,18 @@ import org.scalacheck.Gen
   * portable suites (capture sanity, determinism) that also run on Scala.js and
   * Scala Native.
   *
-  * The alphabet is `{a, b, c}` and the pattern subset is the one `PatternBuilder`
-  * accepts: literals, `[abc]` classes (plus negation `[^…]`, ranges `[a-c]` and the
-  * predefined `\d \D \w \W \s \S`), `.`, `|`, concatenation, `*`, `+`, capturing
-  * `(…)` and non-capturing `(?:…)`. `?`, `{n,m}`, lazy quantifiers, anchors,
-  * lookaround, backreferences and `\p{…}` are outside it — most are rejected
-  * outright by the parser or `PatternBuilder` (see the Exclusions section of
-  * `docs/verification.md`).
+  * The alphabet is `{a, b, c}` and the pattern subset is what the front end
+  * accepts after the u1-u5 merges: literals, classes (`[abc]`, `[^…]`, `[a-c]`,
+  * the predefined `\d \D \w \W \s \S \h \H \v \V`, `\p{…}`/`\P{…}`), `\Q…\E`,
+  * `.`, `|`, concatenation, the quantifiers `* + ? {n} {n,} {n,m}`, capturing
+  * `(…)`, non-capturing `(?:…)`, and the zero-width assertions `^ $ \b \B \A
+  * \z \Z`.
+  *
+  * Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are *not* generated: the
+  * parser rejects them, because without laziness they would have to mean the
+  * greedy `(a*)?`, which accepts more strings than java's lazy form. Repetition
+  * bounds are capped at 3 so that the backtracking engines stay inside their
+  * budget on 16-character inputs.
   */
 object InvariantGenerators {
 
@@ -45,22 +50,50 @@ object InvariantGenerators {
     * this domain `.` is exactly "one character". The predefined classes are
     * included deliberately even though `\d`, `\w` and `\s` match nothing over
     * `{a, b, c}` — the empty-class path is worth covering, and their negations
-    * match everything. */
-  private val anyCharG: Gen[String] = Gen.oneOf(".", "\\D", "\\W", "\\S", "\\d", "\\w", "\\s")
+    * match everything. `\p{…}` is included in both polarities for the same
+    * reason; `\R` and the vertical/ horizontal whitespace sets match nothing
+    * here, which is the mismatch path. */
+  private val anyCharG: Gen[String] = Gen.oneOf(
+    ".", "\\D", "\\W", "\\S", "\\d", "\\w", "\\s",
+    "\\h", "\\H", "\\v", "\\V", "\\R",
+    "\\p{Lower}", "\\p{Alpha}", "\\p{Digit}", "\\P{Alpha}", "\\P{Lower}"
+  )
+
+  /** `\Q…\E` quotes its contents, so it is a literal with no metacharacters in it. */
+  private val quoteG: Gen[String] = Gen.oneOf("\\Qa\\E", "\\Qab\\E", "\\Qa|b\\E", "\\Q.a\\E")
+
+  /** Zero-width assertions. They take no quantifier here: `^*` is legal in java but
+    * says nothing these suites need, and keeping them bare keeps the generated
+    * patterns readable. */
+  private val anchorG: Gen[String] = Gen.oneOf("^", "$", "\\b", "\\B", "\\A", "\\z", "\\Z")
 
   private def atomG(d: Int): Gen[String] =
-    if (d <= 0) Gen.oneOf(litG, classG, anyCharG, classSyntaxG)
+    if (d <= 0) Gen.oneOf(litG, classG, anyCharG, classSyntaxG, quoteG)
     else Gen.frequency(
       3 -> litG,
       2 -> classG,
       2 -> regexG(d - 1).map(r => s"($r)"),
       1 -> regexG(d - 1).map(r => s"(?:$r)"),
       1 -> anyCharG,
-      1 -> classSyntaxG
+      1 -> classSyntaxG,
+      1 -> quoteG
     )
 
+  /** `{n}`, `{n,}`, `{n,m}` with small bounds: enough to exercise the counted forms
+    * without handing the backtracking engines a 9-fold repetition of `(a|aa)`. */
+  private val countedG: Gen[String] =
+    for
+      n <- Gen.choose(0, 2)
+      q <- Gen.oneOf(s"{$n}", s"{$n,}", s"{$n,${n + 2}}")
+    yield q
+
   private def quantG(d: Int): Gen[String] =
-    for { a <- atomG(d); q <- Gen.oneOf("", "", "", "*", "+") } yield a + q
+    Gen.frequency(
+      60 -> (for { a <- atomG(d); q <- Gen.oneOf("", "", "", "*", "+", "?") } yield a + q),
+      12 -> (for { a <- atomG(d); q <- countedG } yield a + q),
+      8 -> (for { a <- atomG(d); b <- atomG(d) } yield s"$a$b"),
+      4 -> anchorG
+    )
 
   private def concatG(d: Int): Gen[String] =
     for { n <- Gen.choose(1, 3); ps <- Gen.listOfN(n, quantG(d)) } yield ps.mkString

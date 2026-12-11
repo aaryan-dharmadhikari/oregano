@@ -26,8 +26,8 @@ private object parsers {
     lazy val regex = expr <~ eof
     // technically, they can be empty on either side of this... we need an Epsilon
     private lazy val expr: Parsley[Regex] = chain.right1(term)(Alt from '|')
-    private lazy val term = Cat(some(chain.postfix(atom)(postfixOps)))
-private lazy val atom = nonCapture | capture | lit | quote | propEsc | (Dot from '.') | anchor | predefinedEsc | cls
+    private lazy val term = Cat(some(chain.postfix(atom)(postfixOps) <|> quoteRun))
+    private lazy val atom = nonCapture | capture | lit | propEsc | (Dot from '.') | anchor | predefinedEsc | cls
     // zero-width anchors: `^` and `$` are in `keyChars`, so they can never be read as literals.
     // java's default (non-MULTILINE) meaning of these is LineStart/LineEnd; the `\b`-family
     // escapes are handled with the other predefined escapes, below.
@@ -142,9 +142,21 @@ private lazy val atom = nonCapture | capture | lit | quote | propEsc | (Dot from
       * metacharacter in the body has any meaning. java rejects a quantifier directly after an
       * empty `\Q\E` as a "dangling meta character", so we refuse to let one attach to nothing.
       */
-    private lazy val quote: Parsley[Regex] = atomic('\\' ~> 'Q' ~> quotedChars).flatMap { cs =>
-        val regex: Regex = Cat(cs.map(c => Lit(c): Regex))
-        if (cs.isEmpty) notFollowedBy('*' <|> '+').as(regex) else pure(regex)
+    /** `\Q...\E`. java's lexer turns the quoted run into plain literal *characters*, so a
+      * quantifier after it binds to the last character only: `\Qab\E?` is `ab?`, not
+      * `(ab)?`. This is why the run is spliced into the term rather than being one atom --
+      * as an atom, `?` would make the whole run optional and accept strings java rejects.
+      * An empty `\Q\E` is the empty string, and a quantifier after it dangles, exactly as
+      * in java.
+      */
+    private lazy val quoteRun: Parsley[Regex] = atomic('\\' ~> 'Q' ~> quotedChars).flatMap { cs =>
+        cs match {
+            case Nil => pure(Cat(Nil))
+            case _ =>
+                val init = cs.init.map(c => Lit(c): Regex)
+                (pure(Lit(cs.last): Regex) <~> many(postfixOps))
+                    .map { case (last, fs) => Cat(init :+ fs.foldLeft(last)((r, f) => f(r))) }
+        }
     }
 
     lazy val cls = {

@@ -30,11 +30,33 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
 
   private def slots(o: Option[Array[Int]]): Option[List[Int]] = o.map(_.toList)
 
+  /** `RE2Machine` has no lowering for the anchor instructions and throws on them, so the
+    * observation is "verdict or the exception's message". Two `Failure`s never compare
+    * equal as `Try`s (throwables use reference equality), hence `Either`. */
+  private def re2Outcome(prog: Prog, in: String): Either[String, Boolean] =
+    Try(RE2Machine(prog).matches(in)).toEither.left.map(_.getMessage)
+
+  /** A program that contains an `EMPTY_WIDTH` instruction: `RE2Machine` cannot run these
+    * (see `docs/verification.md` §1.3). The state-reuse properties below skip them, and
+    * the leak that skipping hides is pinned on its own at the end of the suite. */
+  private def hasEmptyWidth(prog: Prog): Boolean = {
+    var i = 0
+    var found = false
+    while (i < prog.numInst && !found) {
+      if (prog.getInst(i).op == InstOp.EMPTY_WIDTH) found = true
+      i += 1
+    }
+    found
+  }
+
   private final case class Observation(
       vm: Boolean,
       caps: Option[List[Int]],
       cps: Boolean,
-      re2: Boolean
+      // `Try`, because `RE2Machine` throws on `EMPTY_WIDTH` (the anchor instructions
+      // have no RE2 lowering); a pattern with an assertion must still be a *deterministic*
+      // pattern, so the exception is part of the observation rather than a reason to skip.
+      re2: Either[String, Boolean]
   )
 
   private def observe(re: String, in: String): Try[Observation] = Try {
@@ -44,7 +66,7 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
       vm = BacktrackVM.matches(prog, in),
       caps = slots(CPSMatcher.matchesWithCaps(pr.pattern, pr.groupCount, in)),
       cps = CPSMatcher.matches(pr.pattern, pr.groupCount, in),
-      re2 = RE2Machine(prog).matches(in)
+      re2 = re2Outcome(prog, in)
     )
   }
 
@@ -66,24 +88,22 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
     // This is the state-leak check — any leftover queue/pool/matchcap state in
     // RE2Machine, or any capture array not reset in CPSMatcher, shows up here.
     forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
-      val observed = Try {
-        val pr = Pattern.compile(re)
-        val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+      val compiled = InvariantGenerators.compileProg(re)
+      whenever(compiled.isDefined && !hasEmptyWidth(compiled.get._2)) {
+        val (pr, prog) = compiled.get
         val machine = RE2Machine(prog)
 
-        def once(): (Boolean, Option[List[Int]], Boolean, Boolean) =
+        def once(): (Boolean, Option[List[Int]], Boolean, Either[String, Boolean]) =
           (
             BacktrackVM.matches(prog, in),
             slots(CPSMatcher.matchesWithCaps(pr.pattern, pr.groupCount, in)),
             CPSMatcher.matches(pr.pattern, pr.groupCount, in),
-            machine.matches(in)
+            re2Outcome(prog, in)
           )
 
-        (once(), once(), once())
-      }
-
-      whenever(observed.isSuccess) {
-        val (a, b, c) = observed.get
+        val a = once()
+        val b = once()
+        val c = once()
         withClue(s"regex='$re' input='$in'\ncall1=$a\ncall2=$b\ncall3=$c\n") {
           b shouldBe a
           c shouldBe a
@@ -102,12 +122,12 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
     val inputs = InvariantGenerators.allStrings("abc", 4)
     forAll(InvariantGenerators.genRegex) { re =>
       val compiled = InvariantGenerators.compileProg(re)
-      whenever(compiled.isDefined) {
+      whenever(compiled.isDefined && !hasEmptyWidth(compiled.get._2)) {
         val (_, prog) = compiled.get
         val reused = RE2Machine(prog)
         for (in <- inputs) {
-          val got = reused.matches(in)
-          val fresh = RE2Machine(prog).matches(in)
+          val got = Try(reused.matches(in)).toEither.left.map(_.getMessage)
+          val fresh = Try(RE2Machine(prog).matches(in)).toEither.left.map(_.getMessage)
           withClue(s"regex='$re' input='$in' reused=$got fresh=$fresh\n") {
             got shouldBe fresh
           }
@@ -115,11 +135,34 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
         // and a second sweep in the same order must reproduce the first exactly
         for (in <- inputs) {
           withClue(s"regex='$re' input='$in' second sweep\n") {
-            reused.matches(in) shouldBe RE2Machine(prog).matches(in)
+            Try(reused.matches(in)).toEither.left.map(_.getMessage) shouldBe
+              Try(RE2Machine(prog).matches(in)).toEither.left.map(_.getMessage)
           }
         }
       }
     }
     succeed
+  }
+
+  it should "report the same verdict on a reused RE2Machine after a call that threw" in pendingUntilFixed {
+    // Found by the property above and pinned so it cannot regress silently: a call that
+    // throws `bad inst: EMPTY_WIDTH` leaves the machine's first queue populated, so the
+    // next call on the same instance finds the slot already occupied, skips the
+    // unsupported instruction and returns a verdict instead of throwing again:
+    //
+    //   call 1 on ""  -> throw(bad inst: EMPTY_WIDTH)
+    //   call 2 on "a" -> false      <- silently answers where it must throw
+    //   call 3 on ""  -> throw(bad inst: EMPTY_WIDTH)
+    //
+    // Either the zero-width instructions need an RE2 lowering, or `matches` must clear
+    // its queues when an exception escapes. See `docs/verification.md` §1.3.
+    val pr = Pattern.compile("\\A")
+    val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+    val machine = RE2Machine(prog)
+    val first = Try(machine.matches("")).toEither.left.map(_.getMessage)
+    val second = Try(machine.matches("a")).toEither.left.map(_.getMessage)
+    withClue(s"first=$first second=$second\n") {
+      second shouldBe first
+    }
   }
 }
