@@ -358,8 +358,11 @@ Pike/Thompson engine runs in time linear in the input length:
 t(2n) <= 8 · t(n)      and      t(n) <= 2 s       for n ∈ {1000, 2000, 4000}
 ```
 
-**Check.** `LinearScalingProperties` (`oregano/jvm/src/test`). Patterns
-`(a*)*b`, `(a|aa)*c`, `(a+)+b`, `(a|a)*b` on `"a" * n`. Each case first asserts
+**Check.** `LinearScalingProperties` (`oregano/jvm/src/test`). Six patterns on
+`"a" * n`: `(a*)*b`, `(a|aa)*c`, `(a+)+b`, `(a|a)*b`, plus `(a|[ab])*c` and `.*b`,
+so that the rune test's spelling (class membership, class inside an alternation,
+wildcard) varies alongside the shape — linearity should depend on `prog.numInst`,
+not on how a character test is written. Each case first asserts
 the verdict (`false` — every one of these shapes has no trailing `b`/`c`, so the
 answer is derived from the pattern, not from Java: Java itself does not finish
 `(a+)+b` on these lengths), then warms up with 5 untimed matches (JIT + thread
@@ -376,7 +379,7 @@ by orders of magnitude, not by a few percent. **The bound is not to be relaxed t
 make the suite green** — a violation by a wide margin is a real finding about the
 engine, not about the machine.
 
-**Domain.** Four patterns × three lengths, on the build box, single-threaded,
+**Domain.** Six patterns × three lengths, on the build box, single-threaded,
 `taskset`-pinned to one core.
 
 **Exclusions.** This does **not** claim anything about the backtracking engines:
@@ -486,10 +489,10 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 1f | `split` = java, incl. zero-width separators | `EngineAgreementProperties` | 14 fixed cases | **pass** |
 | 1g | `split` on the empty input | `EngineAgreementProperties` | 1 case | **VIOLATED** (§1.2); pending check |
 | 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
-| 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 300 × 2 |
+| 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
-| 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 4 patterns × 3 lengths | **pass** |
+| 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 6 patterns × 3 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
 
 `RE2Machine` appears in the suites that pass only where it cannot reach the defect:
@@ -506,6 +509,8 @@ doubling, against a bound of 8):
 | `(a\|aa)*c` | 109.1 | 209.6 | 440.0 | 1.92 | 2.10 |
 | `(a+)+b` | 118.6 | 260.2 | 484.9 | 2.19 | 1.86 |
 | `(a\|a)*b` | 94.9 | 189.1 | 389.1 | 1.99 | 2.06 |
+| `(a\|[ab])*c` | 89.5 | 182.1 | 364.6 | 2.03 | 2.00 |
+| `.*b` | 40.2 | 80.5 | 156.2 | 2.00 | 1.94 |
 
 Invariant 5 was green on the first run for all 17 families, both sweeps (boolean
 and capture slots) — including the five families whose bodies the router sends

@@ -29,7 +29,7 @@ import scala.util.Try
 class CaptureSanityProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
-    PropertyCheckConfiguration(minSuccessful = 300)
+    PropertyCheckConfiguration(minSuccessful = 1000)
 
   it should "return well-formed slot arrays whose length is 2 * (groupCount + 1 incl. group 0)" in {
     forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>

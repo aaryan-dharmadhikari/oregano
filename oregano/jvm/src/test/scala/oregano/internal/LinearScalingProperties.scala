@@ -38,7 +38,13 @@ class LinearScalingProperties extends AnyFlatSpec {
     * every one of them has the single correct answer `false` (no trailing `b`/`c`),
     * which is derived from the pattern rather than from java — java itself does not
     * finish these within any useful time. */
-  private val patterns = Seq("(a*)*b", "(a|aa)*c", "(a+)+b", "(a|a)*b")
+  private val patterns = Seq(
+    "(a*)*b", "(a|aa)*c", "(a+)+b", "(a|a)*b",
+    // shapes whose per-position work differs (class membership, class inside an
+    // alternation, wildcard) — linearity should not depend on how the rune test is
+    // spelled, only on `prog.numInst`
+    "(a|[ab])*c", ".*b"
+  )
 
   private def machineFor(re: String): RE2Machine = {
     val pr = Pattern.compile(re)
