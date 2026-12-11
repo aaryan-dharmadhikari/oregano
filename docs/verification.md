@@ -30,9 +30,9 @@ independent" is a property of the source, not a measured result for Native. The 
 - **Full match only.** "Matches" always means *anchored at both ends*, i.e.
   `java.util.regex.Matcher.matches`, `CPSMatcher.matches`, `BacktrackVM.matches`
   and `RE2Machine.matches` with `anchorEnd = true`. Prefix/`find` semantics are
-  covered only where §1 check 4 exercises them through the public API
-  (`findPrefixOf`, `findFirstIn`); `CPSMatcher.find` itself is outside these
-  invariants.
+  covered in two places: §1 check 5 runs `CPSMatcher.find` against java's
+  `lookingAt` over the generated domain, and §1 check 4 runs `findPrefixOf` /
+  `findFirstIn` through the public macro API on a fixed corpus.
 - **Slot layout.** A capture array is `[start_0, end_0, start_1, end_1, …]` with
   `-1` for a group that did not participate, exactly as in
   `docs/capture-semantics.md`.
@@ -74,7 +74,7 @@ executable `pendingUntilFixed` check rather than deleted, so it turns red the mo
 anyone "fixes" the suite without fixing the engine, and turns green (as a reminder
 to un-pend it) once the engine is fixed.
 
-**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — six green checks
+**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — seven green checks
 and four `pendingUntilFixed` ones:
 
 1. **Green.** 1,000 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
@@ -101,23 +101,27 @@ and four `pendingUntilFixed` ones:
    checking verdict, capture offsets, `findPrefixOf`, `findFirstIn` and `split`
    against java, plus 5 `unapplySeq` cases (nulls included). This is the check that
    found §1.2.
-5. **Green.** `split` on 14 fixed cases, including separators that can match the
+5. **Green.** Prefix semantics: `CPSMatcher.find` (which runs with `anchorEnd =
+   false`) versus java's `Matcher.lookingAt` over the same 1,000 generated cases.
+   This is the function behind the macro's `findPrefixOf`, and `lookingAt` is the
+   matching oracle: leftmost and greedy, but not required to reach the end of input.
+6. **Green.** `split` on 14 fixed cases, including separators that can match the
    empty string and empty fields at both ends.
-6. **Green.** `unapplySeq` versus `Matcher.group(i)`.
-7. **`pendingUntilFixed`.** Two minimal counterexamples: `a|ab` on `"ab"` (the
+7. **Green.** `unapplySeq` versus `Matcher.group(i)`.
+8. **`pendingUntilFixed`.** Two minimal counterexamples: `a|ab` on `"ab"` (the
    alternation shape) and `b*(([b][a]))*` on `"ba"` (no alternation at all).
-8. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
+9. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
    domain, including `|`.
-9. **`pendingUntilFixed`.** `findFirstIn("")` — §1.2.
-10. **`pendingUntilFixed`.** `split("")` — §1.2, same root cause.
+10. **`pendingUntilFixed`.** `findFirstIn("")` — §1.2.
+11. **`pendingUntilFixed`.** `split("")` — §1.2, same root cause.
 
 There is deliberately no green "RE2Machine agrees" property in this suite. One
 existed — restricted to alternation-free patterns — and it went red with
 `b*(([b][a]))*` on `"ba"`, which is why §1b has been withdrawn rather than
 narrowed. Removing a check is normally the wrong move under this project's rules;
 here the check asserted something false, and keeping it green would have required
-excluding exactly the cases that matter. The violation stays executable in checks 7
-and 8, so the defect cannot be closed by deleting the test: fixing the engine turns
+excluding exactly the cases that matter. The violation stays executable in checks 8
+and 9, so the defect cannot be closed by deleting the test: fixing the engine turns
 them green, and they must then be un-pended to become enforcement.
 
 Why this is not a tautology: the three engines share only the Prog IR (and
@@ -488,7 +492,7 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (15 tests, 0 failures, 4 pending). "pending" =
+take ~5–7 s of test time (16 tests, 0 failures, 4 pending). "pending" =
 `pendingUntilFixed`, i.e. the check currently
 fails and is expected to (it becomes a failure the moment it stops failing).
 
@@ -502,6 +506,7 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 1f | `split` = java, incl. zero-width separators | `EngineAgreementProperties` | 14 fixed cases | **pass** |
 | 1g | `split` on the empty input | `EngineAgreementProperties` | 1 case | **VIOLATED** (§1.2); pending check |
 | 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
+| 1i | prefix match (`CPSMatcher.find`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
