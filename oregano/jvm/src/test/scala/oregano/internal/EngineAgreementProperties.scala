@@ -265,6 +265,41 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     }
   }
 
+  it should "split like java.util.regex on separators that match non-empty text" in {
+    // Last uncovered public-API surface (§7): `split`. Restricted to separators whose
+    // matches are non-empty and inputs that are non-empty, which is exactly where java's
+    // semantics are unambiguous (no zero-width-match rules, no end-of-input rules).
+    import java.util.regex.{Pattern as JPattern}
+    import oregano.regex
+    val cases = Seq(
+      ("a", "banana"),
+      ("a|c", "abc"),
+      ("[abc]", "abc"),
+      ("(ab)*c", "ababc"),
+      ("x", "abc"),
+      (",", ",a,,b,"),
+      ("a+", "aaabaa"),
+      ("b", "ab")
+    )
+    for ((re, in) <- cases) {
+      val expected = JPattern.compile(re).split(in).toList
+      val got      = re.regex.split(in).toList
+      withClue(s"regex='$re' input='$in' java=$expected oregano=$got\n") {
+        got shouldBe expected
+      }
+    }
+  }
+
+  it should "split the empty input into one empty field (known defect)" in {
+    import oregano.regex
+    pendingUntilFixed {
+      // Same root cause as §1.2: `macro.scala` emits `while (pos < len)`, so the
+      // no-match fallback never runs for an empty input and the result is an empty
+      // array instead of java's single empty field.
+      assert(",".regex.split("").toList == List(""), "split(\"\") should be List(\"\")")
+    }
+  }
+
   /** Java group count for `re`, including group 0, or 1 if java rejects it. */
   private def parsedGroupCount(re: String): Int =
     Try(java.util.regex.Pattern.compile(re).matcher("").groupCount() + 1).getOrElse(1)
