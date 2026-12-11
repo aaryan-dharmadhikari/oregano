@@ -443,6 +443,14 @@ Theorem 1 witnesses to `true`:
 | `((ab)+)*c` | `abc` | 4 | 121 | recursive (loop in loop in loop) |
 | `((a*)b*)bc` | `abc` | 5 | 364 | mixed (sequential loops) |
 
+The `side of the boundary` column is derived from the routing rule
+(`bodyNeedsRecursivePath`: no `ALT` and no nested `LOOP` in the body) by inspection.
+That decision is not observable from a test process — the router is a private
+compile-time function and the two paths are required to agree on results — so the
+column documents the *intent* of each family, not an assertion. A family mislabelled
+here would still be verified for correctness, just not for covering the side it is
+listed under.
+
 **Domain.** The seventeen families above, every string over the stated alphabet up
 to the stated length. The staged matchers require string *literals*, so the
 family list is fixed at compile time — this is the one invariant whose domain
@@ -529,10 +537,11 @@ must be re-measured with the JMH harness under `benchmark/`, not with ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the worktree: 146 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the worktree: 150 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
-  2 pending — 5.8 s. The five suites coexist with the repo's existing 140-odd
-  tests and add no measurable wall-clock.
+  4 pending — 6.5 s. The five suites coexist with the repo's existing ~135 tests
+  and add a few seconds of wall-clock, dominated by invariant 5's two exhaustive
+  sweeps.
 - **The three shared suites on Scala.js.** `oreganoJS/testOnly` of
   `CaptureSanityProperties`, `DeterminismProperties` and
   `BackoffsCompletenessProperties`: 8 tests, 0 failed — 2.7 s of test time after a
