@@ -84,7 +84,29 @@ private object parsers {
         }
         Class(clsSet)
     }
-    lazy val postfixOps = '*' #> Rep0.apply <|> '+' #> Rep1.apply
+    // Counted repetitions are lowered by *expansion* (see PatternBuilder), so a huge count would
+    // blow the heap rather than merely run slowly: cap them at parse time instead of accepting
+    // them silently. (java.util.regex itself only rejects counts above Int.MaxValue, so this is
+    // deliberately stricter -- see the U2 report.)
+    private val maxRep = 65535
+    private lazy val repCount: Parsley[Int] =
+        digit.foldLeft1[BigInt](0)((n, d) => n * 10 + d.asDigit).mapFilterMsg { n =>
+            if (n > maxRep) Left(Seq(s"repetition count $n is greater than the maximum of $maxRep"))
+            else Right(n.toInt)
+        }
+    // `{n}`, `{n,}`, `{n,m}`: greedy counted forms only (the lazy `{n,m}?` is not supported yet).
+    // `{` is a key character, so it can never be a literal: once it is consumed a failure here is
+    // committed (parsley does not backtrack over consumed input), which pins the error message on
+    // the counted repetition instead of letting it slide into a later, confusing failure.
+    private lazy val countedRep: Parsley[Regex => Regex] = (('{' ~> repCount).flatMap { n =>
+        (option(',' ~> option(repCount)) <~ '}').mapFilterMsg {
+            case None                   => Right((r: Regex) => Exactly(r, n))
+            case Some(None)             => Right((r: Regex) => AtLeast(r, n))
+            case Some(Some(m)) if m < n => Left(Seq(s"repetition range {$n,$m} is out of order: the minimum is greater than the maximum"))
+            case Some(Some(m))          => Right((r: Regex) => Between(r, n, m))
+        }
+    }) <~ notFollowedBy('?') // `a{2,3}?` is lazy in java: reject it rather than mis-read it as `(a{2,3})?`, which accepts "a"
+    lazy val postfixOps = '*' #> Rep0.apply <|> '+' #> Rep1.apply <|> '?' #> Opt.apply <|> countedRep
     lazy val predefinedEsc: Parsley[Regex] = atomic('\\' ~> predefined)
     lazy val predefined = choice(
         'd' as Class(Diet.fromRange(Range('0'.toInt, '9'.toInt))),
