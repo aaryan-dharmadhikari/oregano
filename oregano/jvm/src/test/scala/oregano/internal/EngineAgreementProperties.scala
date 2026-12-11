@@ -210,6 +210,25 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     succeed
   }
 
+  it should "agree with java on the whole Theorem 1 corpus, not just with its sibling" in {
+    // Invariant 5 compares two Oregano engines (staged Prog vs staged CPS). Two engines
+    // can agree on the same wrong answer — a shared lowering bug, a shared anchoring
+    // assumption. java is the tie-break: same corpus, same exhaustive string space,
+    // verdicts must match the external oracle too. This is the only place the theorem's
+    // corpus faces something that is not itself Oregano.
+    import java.util.regex.{Pattern as JPattern}
+    var checked = 0
+    for (f <- BackoffsFamilies.all; s <- f.strings) {
+      val expect = Try(JPattern.compile(f.label).matcher(s).matches()).getOrElse(false)
+      withClue(s"family='${f.label}' input='$s' java=$expect stagedProg=${f.prog(s)} stagedCPS=${f.cps(s)}\n") {
+        f.prog(s) shouldBe expect
+        f.cps(s) shouldBe expect
+      }
+      checked += 1
+    }
+    info(s"checked $checked (family, string) pairs against java")
+  }
+
   // ── full stack: the public `"re".regex` macro path ──
 
   it should "agree with java.util.regex through the public String.regex macro" in {

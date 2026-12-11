@@ -433,7 +433,14 @@ stagedProgWithCaps(re)(s) == stagedCPSWithCaps(re)(s)     (same, on slots)
 **Check.** `BackoffsCompletenessProperties` (`oregano/shared/src/test`). Seventeen
 pattern families from the repo's own corpus, each enumerated **exhaustively**
 over its alphabet (`InvariantGenerators.allStrings`), not sampled: 13,548 strings
-in total, run twice (boolean sweep and capture-slot sweep). Per family the suite
+in total, run twice (boolean sweep and capture-slot sweep). The corpus itself lives
+in `BackoffsFamilies` (shared test) so a second suite can sweep it too.
+
+Agreement between two engines is necessary but not sufficient: they can share a
+lowering bug and agree on the same wrong answer. So the JVM suite sweeps the same
+13,548 `(family, string)` pairs against `java.util.regex` as the tie-break
+(`EngineAgreementProperties`; the run reports `checked 13548 (family, string) pairs against java`).
+Both staged engines match the external oracle on every one. Per family the suite
 also asserts non-vacuity (both verdicts occur) and, separately, pins the two
 Theorem 1 witnesses to `true`:
 
@@ -474,16 +481,19 @@ listed under.
 **Domain.** The seventeen families above, every string over the stated alphabet up
 to the stated length. The staged matchers require string *literals*, so the
 family list is fixed at compile time — this is the one invariant whose domain
-cannot be extended by a generator.
+cannot be extended by a generator. The list is a single shared `val`
+(`BackoffsFamilies.all`), so the java tie-break sweeps exactly the same corpus
+rather than a copy that could drift.
 
 **Exclusions.** Bounded string length: a missing chain that only appears at
 length ≥ 7 (or beyond a family's alphabet) is not detected — the exhaustive
 sweep is a refutation test, and Theorem 1 is the proof it shadows. Only
 `BacktrackingProgMatcher` (staged Prog) is compared to `CPSMatcher` (staged CPS);
 `BacktrackVM` is a third implementation over the same IR but is not compared here
-(it is, in invariant 1). No capture comparison against `java.util.regex` — both
-engines are Oregano engines, so they share the deliberate divergence from Java's
-leak. Non-greedy `*?`/`+?`, bounded repetition, atomic/possessive groups (Avenue C
+(it is, in invariant 1). Verdicts *are* compared against `java.util.regex` (the
+tie-break above); capture **slots** are not, because both engines are Oregano
+engines and share the deliberate divergence from Java's capture leak — comparing
+them to java there would assert the wart. Non-greedy `*?`/`+?`, bounded repetition, atomic/possessive groups (Avenue C
 in `docs/backoffs-completeness.md`) and the widened-regime avenues A/B are future
 work, not covered: they do not exist in the current router or parser. Nothing
 here measures performance — "Backoffs is complete on this regime" is a
@@ -512,6 +522,7 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 6 patterns × 3 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
+| 5b | the same corpus against java (tie-break) | `EngineAgreementProperties` | 13,548 pairs | **pass** |
 
 `RE2Machine` appears in the suites that pass only where it cannot reach the defect:
 the 8 long cases and the `RuntimeLinearMatcherTests_*` corpora put `MATCH` at EOF,

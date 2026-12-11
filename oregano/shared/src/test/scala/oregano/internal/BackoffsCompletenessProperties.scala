@@ -7,23 +7,12 @@ package oregano.internal
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers.*
-import oregano.internal.StagedMatchers.{stagedCPS, stagedCPSWithCaps, stagedProg, stagedProgWithCaps}
+import oregano.internal.StagedMatchers.stagedProg
 
 /** One pattern family for the Theorem 1 agreement sweep: the same regex compiled by
   * the staged Prog engine (Backoffs fast-path + recursive path) and by the staged
   * CPS engine (the substrate), with the alphabet and depth over which the string
   * space is enumerated exhaustively. */
-private final case class BackoffsFamily(
-    label: String,
-    prog: CharSequence => Boolean,
-    cps: CharSequence => Boolean,
-    progCaps: CharSequence => Option[Array[Int]],
-    cpsCaps: CharSequence => Option[Array[Int]],
-    alphabet: String,
-    maxLen: Int
-) {
-  def strings: Vector[String] = InvariantGenerators.allStrings(alphabet, maxLen)
-}
 
 /** Invariant 5 of `docs/verification.md`: **Backoffs completeness (Theorem 1)**.
   *
@@ -60,54 +49,7 @@ class BackoffsCompletenessProperties extends AnyFlatSpec {
     * `stagedProg`/`stagedCPS` are inline macros over string literals, so each
     * family is spelled out literally rather than built from a `re` variable.
     */
-  private val families: Seq[BackoffsFamily] = Seq(
-    // ── Backoffs fast-path: fixed-width, unambiguous bodies ──
-    BackoffsFamily("(ab)*c", stagedProg("(ab)*c"), stagedCPS("(ab)*c"),
-      stagedProgWithCaps("(ab)*c"), stagedCPSWithCaps("(ab)*c"), "abc", 6),
-    BackoffsFamily("(abc)*d", stagedProg("(abc)*d"), stagedCPS("(abc)*d"),
-      stagedProgWithCaps("(abc)*d"), stagedCPSWithCaps("(abc)*d"), "abcd", 5),
-    BackoffsFamily("a*b", stagedProg("a*b"), stagedCPS("a*b"),
-      stagedProgWithCaps("a*b"), stagedCPSWithCaps("a*b"), "ab", 8),
-    BackoffsFamily("(?:ab)*c", stagedProg("(?:ab)*c"), stagedCPS("(?:ab)*c"),
-      stagedProgWithCaps("(?:ab)*c"), stagedCPSWithCaps("(?:ab)*c"), "abc", 6),
-    BackoffsFamily("(ab)+c", stagedProg("(ab)+c"), stagedCPS("(ab)+c"),
-      stagedProgWithCaps("(ab)+c"), stagedCPSWithCaps("(ab)+c"), "abc", 6),
-    // ── recursive path: alternation (equal-width, so unambiguous in fact, but the
-    //    router is deliberately conservative: any ALT goes to recursion) ──
-    BackoffsFamily("(a|b)*c", stagedProg("(a|b)*c"), stagedCPS("(a|b)*c"),
-      stagedProgWithCaps("(a|b)*c"), stagedCPSWithCaps("(a|b)*c"), "abc", 6),
-    BackoffsFamily("(a|a)*b", stagedProg("(a|a)*b"), stagedCPS("(a|a)*b"),
-      stagedProgWithCaps("(a|a)*b"), stagedCPSWithCaps("(a|a)*b"), "ab", 8),
-    // ── recursive path: alternation of unequal widths (Theorem 1 necessity) ──
-    BackoffsFamily("(a|ab)*c", stagedProg("(a|ab)*c"), stagedCPS("(a|ab)*c"),
-      stagedProgWithCaps("(a|ab)*c"), stagedCPSWithCaps("(a|ab)*c"), "abc", 6),
-    BackoffsFamily("(a|aa)*c", stagedProg("(a|aa)*c"), stagedCPS("(a|aa)*c"),
-      stagedProgWithCaps("(a|aa)*c"), stagedCPSWithCaps("(a|aa)*c"), "abc", 6),
-    // ── recursive path: nested loops (Theorem 1 necessity) ──
-    BackoffsFamily("(b*)*bc", stagedProg("(b*)*bc"), stagedCPS("(b*)*bc"),
-      stagedProgWithCaps("(b*)*bc"), stagedCPSWithCaps("(b*)*bc"), "bc", 6),
-    BackoffsFamily("(a*)*b", stagedProg("(a*)*b"), stagedCPS("(a*)*b"),
-      stagedProgWithCaps("(a*)*b"), stagedCPSWithCaps("(a*)*b"), "ab", 8),
-    BackoffsFamily("(a+)+b", stagedProg("(a+)+b"), stagedCPS("(a+)+b"),
-      stagedProgWithCaps("(a+)+b"), stagedCPSWithCaps("(a+)+b"), "ab", 8),
-    BackoffsFamily("((a|aa)*)b", stagedProg("((a|aa)*)b"), stagedCPS("((a|aa)*)b"),
-      stagedProgWithCaps("((a|aa)*)b"), stagedCPSWithCaps("((a|aa)*)b"), "ab", 8),
-    // ── recursive path: three-way alternation (the router tests ALT nodes, not
-    //    branch counts, so a nested `a|b|c` must route the same way as `a|b`) ──
-    BackoffsFamily("(a|b|c)*d", stagedProg("(a|b|c)*d"), stagedCPS("(a|b|c)*d"),
-      stagedProgWithCaps("(a|b|c)*d"), stagedCPSWithCaps("(a|b|c)*d"), "abcd", 5),
-    // ── recursive path: equal-width alternation of width 2. Unambiguous in fact,
-    //    but the conservative router sends every ALT to recursion — this is the
-    //    case that would break if the router were tightened without reproof ──
-    BackoffsFamily("(ab|ba)*c", stagedProg("(ab|ba)*c"), stagedCPS("(ab|ba)*c"),
-      stagedProgWithCaps("(ab|ba)*c"), stagedCPSWithCaps("(ab|ba)*c"), "abc", 6),
-    // ── recursive path: a loop nested inside a loop inside a loop ──
-    BackoffsFamily("((ab)+)*c", stagedProg("((ab)+)*c"), stagedCPS("((ab)+)*c"),
-      stagedProgWithCaps("((ab)+)*c"), stagedCPSWithCaps("((ab)+)*c"), "abc", 4),
-    // ── mixed: sequential loops sharing a suffix ──
-    BackoffsFamily("((a*)b*)bc", stagedProg("((a*)b*)bc"), stagedCPS("((a*)b*)bc"),
-      stagedProgWithCaps("((a*)b*)bc"), stagedCPSWithCaps("((a*)b*)bc"), "abc", 5)
-  )
+  private val families: Seq[BackoffsFamily] = BackoffsFamilies.all
 
   it should "agree with the CPS substrate on every short string (boolean), on both sides of the boundary" in {
     for (f <- families) {
