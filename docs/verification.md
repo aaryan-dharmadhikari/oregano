@@ -94,7 +94,7 @@ and two pending:
    n = 8, 90 ms at n = 10, 486 ms at n = 14 and 1.4 s at n = 15 — roughly ×3 per extra
    character, so a 16-character draw is already seconds and one more nesting level is
    minutes. Deep-iteration coverage instead comes from invariant 5, which
-   enumerates every string up to length 8 for its 14 families.
+   enumerates every string up to length 8 for its 17 families.
 3. **`pendingUntilFixed`.** Two minimal counterexamples: `a|ab` on `"ab"` (the
    alternation shape) and `b*(([b][a]))*` on `"ba"` (no alternation at all).
 4. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
@@ -410,9 +410,9 @@ stagedProg(re)(s) == stagedCPS(re)(s)        for every s over re's alphabet
 stagedProgWithCaps(re)(s) == stagedCPSWithCaps(re)(s)     (same, on slots)
 ```
 
-**Check.** `BackoffsCompletenessProperties` (`oregano/shared/src/test`). Fourteen
+**Check.** `BackoffsCompletenessProperties` (`oregano/shared/src/test`). Seventeen
 pattern families from the repo's own corpus, each enumerated **exhaustively**
-over its alphabet (`InvariantGenerators.allStrings`), not sampled: 10,969 strings
+over its alphabet (`InvariantGenerators.allStrings`), not sampled: 13,548 strings
 in total, run twice (boolean sweep and capture-slot sweep). Per family the suite
 also asserts non-vacuity (both verdicts occur) and, separately, pins the two
 Theorem 1 witnesses to `true`:
@@ -438,9 +438,12 @@ Theorem 1 witnesses to `true`:
 | `(a*)*b` | `ab` | 8 | 511 | recursive (nested nullable loop) |
 | `(a+)+b` | `ab` | 8 | 511 | recursive (nested loop) |
 | `((a|aa)*)b` | `ab` | 8 | 511 | recursive (nested, ambiguous) |
+| `(a\|b\|c)*d` | `abcd` | 5 | 1365 | recursive (any ALT) |
+| `(ab\|ba)*c` | `abc` | 6 | 1093 | recursive (equal-width ALT of width 2) |
+| `((ab)+)*c` | `abc` | 4 | 121 | recursive (loop in loop in loop) |
 | `((a*)b*)bc` | `abc` | 5 | 364 | mixed (sequential loops) |
 
-**Domain.** The fourteen families above, every string over the stated alphabet up
+**Domain.** The seventeen families above, every string over the stated alphabet up
 to the stated length. The staged matchers require string *literals*, so the
 family list is fixed at compile time — this is the one invariant whose domain
 cannot be extended by a generator.
@@ -479,7 +482,7 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 4 patterns × 3 lengths | **pass** |
-| 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 10,969 × 2 sweeps | **pass** |
+| 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
 
 `RE2Machine` appears in the suites that pass only where it cannot reach the defect:
 the 8 long cases and the `RuntimeLinearMatcherTests_*` corpora put `MATCH` at EOF,
@@ -496,10 +499,14 @@ doubling, against a bound of 8):
 | `(a+)+b` | 118.6 | 260.2 | 484.9 | 2.19 | 1.86 |
 | `(a\|a)*b` | 94.9 | 189.1 | 389.1 | 1.99 | 2.06 |
 
-Invariant 5 was green on the first run for all 14 families, both sweeps (boolean
+Invariant 5 was green on the first run for all 17 families, both sweeps (boolean
 and capture slots) — including the five families whose bodies the router sends
-down the Backoffs fast-path (`(ab)*c`, `(?:ab)*c`, `(ab)+c`, `(abc)*d`, `a*b`) and
-the nine it sends down the recursive path.
+down the Backoffs fast-path (`(ab)*c`, `(?:ab)*c`, `(ab)+c`, `(abc)*d`, `a*b`), the
+eleven it sends down the recursive path, and the one mixed case. Three of the
+seventeen were added after the first green run: `(a|b|c)*d` (the router tests ALT
+nodes, not branch counts), `(ab|ba)*c` (equal-width alternation of width 2 — the
+case that would break if the router were tightened to treat it as fixed width
+without reproof) and `((ab)+)*c` (three levels of nesting).
 
 **These numbers are not reproducible on demand, and the table above should not be
 quoted as a speed.** The build box runs one `taskset -c 0` job at a time but other

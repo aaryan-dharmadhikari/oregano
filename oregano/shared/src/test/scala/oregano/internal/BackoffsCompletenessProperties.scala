@@ -92,6 +92,18 @@ class BackoffsCompletenessProperties extends AnyFlatSpec {
       stagedProgWithCaps("(a+)+b"), stagedCPSWithCaps("(a+)+b"), "ab", 8),
     BackoffsFamily("((a|aa)*)b", stagedProg("((a|aa)*)b"), stagedCPS("((a|aa)*)b"),
       stagedProgWithCaps("((a|aa)*)b"), stagedCPSWithCaps("((a|aa)*)b"), "ab", 8),
+    // ── recursive path: three-way alternation (the router tests ALT nodes, not
+    //    branch counts, so a nested `a|b|c` must route the same way as `a|b`) ──
+    BackoffsFamily("(a|b|c)*d", stagedProg("(a|b|c)*d"), stagedCPS("(a|b|c)*d"),
+      stagedProgWithCaps("(a|b|c)*d"), stagedCPSWithCaps("(a|b|c)*d"), "abcd", 5),
+    // ── recursive path: equal-width alternation of width 2. Unambiguous in fact,
+    //    but the conservative router sends every ALT to recursion — this is the
+    //    case that would break if the router were tightened without reproof ──
+    BackoffsFamily("(ab|ba)*c", stagedProg("(ab|ba)*c"), stagedCPS("(ab|ba)*c"),
+      stagedProgWithCaps("(ab|ba)*c"), stagedCPSWithCaps("(ab|ba)*c"), "abc", 6),
+    // ── recursive path: a loop nested inside a loop inside a loop ──
+    BackoffsFamily("((ab)+)*c", stagedProg("((ab)+)*c"), stagedCPS("((ab)+)*c"),
+      stagedProgWithCaps("((ab)+)*c"), stagedCPSWithCaps("((ab)+)*c"), "abc", 4),
     // ── mixed: sequential loops sharing a suffix ──
     BackoffsFamily("((a*)b*)bc", stagedProg("((a*)b*)bc"), stagedCPS("((a*)b*)bc"),
       stagedProgWithCaps("((a*)b*)bc"), stagedCPSWithCaps("((a*)b*)bc"), "abc", 5)
