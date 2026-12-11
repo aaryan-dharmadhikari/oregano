@@ -30,8 +30,9 @@ independent" is a property of the source, not a measured result for Native. The 
 - **Full match only.** "Matches" always means *anchored at both ends*, i.e.
   `java.util.regex.Matcher.matches`, `CPSMatcher.matches`, `BacktrackVM.matches`
   and `RE2Machine.matches` with `anchorEnd = true`. Prefix/`find` semantics are
-  exercised elsewhere (`CPSMatcher.find`, `genPrefixFinderPattern`) and are
-  outside these invariants.
+  covered only where §1 check 4 exercises them through the public API
+  (`findPrefixOf`, `findFirstIn`); `CPSMatcher.find` itself is outside these
+  invariants.
 - **Slot layout.** A capture array is `[start_0, end_0, start_1, end_1, …]` with
   `-1` for a group that did not participate, exactly as in
   `docs/capture-semantics.md`.
@@ -73,8 +74,8 @@ executable `pendingUntilFixed` check rather than deleted, so it turns red the mo
 anyone "fixes" the suite without fixing the engine, and turns green (as a reminder
 to un-pend it) once the engine is fixed.
 
-**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`), two green checks
-and two pending:
+**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — six green checks
+and four `pendingUntilFixed` ones:
 
 1. **Green.** 1,000 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
    java. Engines that *throw* are reported as a distinct outcome
@@ -95,18 +96,28 @@ and two pending:
    character, so a 16-character draw is already seconds and one more nesting level is
    minutes. Deep-iteration coverage instead comes from invariant 5, which
    enumerates every string up to length 8 for its 17 families.
-3. **`pendingUntilFixed`.** Two minimal counterexamples: `a|ab` on `"ab"` (the
+3. **Green.** Capture-offset parity with java outside the leak — see invariant 2.
+4. **Green.** Full stack through the public `"re".regex` macro: 12 fixed cases
+   checking verdict, capture offsets, `findPrefixOf`, `findFirstIn` and `split`
+   against java, plus 5 `unapplySeq` cases (nulls included). This is the check that
+   found §1.2.
+5. **Green.** `split` on 14 fixed cases, including separators that can match the
+   empty string and empty fields at both ends.
+6. **Green.** `unapplySeq` versus `Matcher.group(i)`.
+7. **`pendingUntilFixed`.** Two minimal counterexamples: `a|ab` on `"ab"` (the
    alternation shape) and `b*(([b][a]))*` on `"ba"` (no alternation at all).
-4. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
+8. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
    domain, including `|`.
+9. **`pendingUntilFixed`.** `findFirstIn("")` — §1.2.
+10. **`pendingUntilFixed`.** `split("")` — §1.2, same root cause.
 
 There is deliberately no green "RE2Machine agrees" property in this suite. One
 existed — restricted to alternation-free patterns — and it went red with
 `b*(([b][a]))*` on `"ba"`, which is why §1b has been withdrawn rather than
 narrowed. Removing a check is normally the wrong move under this project's rules;
 here the check asserted something false, and keeping it green would have required
-excluding exactly the cases that matter. The violation stays executable in checks 3
-and 4, so the defect cannot be closed by deleting the test: fixing the engine turns
+excluding exactly the cases that matter. The violation stays executable in checks 7
+and 8, so the defect cannot be closed by deleting the test: fixing the engine turns
 them green, and they must then be un-pended to become enforcement.
 
 Why this is not a tautology: the three engines share only the Prog IR (and
@@ -311,9 +322,11 @@ Text-level parity is asserted separately by `RegexPropertyTests`
 `matchcap`/`submatches` are not checked for span sanity or parity — only its
 verdict is (invariants 1 and 4), and §1.1 means its capture buffer is not to be
 trusted anyway. Captures from `Regex`'s public `matchesWithCaps` path are covered
-only indirectly, via invariant 5's staged-Prog-vs-staged-CPS slot comparison; the
-public façade's runtime path delegates to `scala.util.matching.Regex`, i.e. to
-java, so testing it would test Java rather than Oregano.
+twice now: directly by §1 check 4 (offsets against java on the 12-case macro
+corpus) and indirectly by invariant 5's staged-Prog-vs-staged-CPS slot comparison.
+The one `Regex` path that is *not* meaningful to test is the runtime factory
+`Regex.runtime`, which delegates to `scala.util.matching.Regex` — i.e. to java —
+so testing it would test Java rather than Oregano.
 
 ## 3. Determinism
 
@@ -346,8 +359,8 @@ claimed and not tested: runtime staging (`scala.quoted.staging`) is documented a
 not thread-safe, and `RE2Machine` instances are mutable by design (one machine is
 not safe to share between threads — the check only says a machine is reusable
 *sequentially*). Cross-JVM/backend reproducibility (same verdicts on JVM vs
-Scala.js vs Native) is not compared by this suite either; the shared suites
-happening to run on all three is not the same as a cross-backend differential.
+Scala.js) is not compared by this suite either; the shared suites compiling and
+passing on both targets is not the same as a cross-backend differential.
 
 ## 4. Linear scaling on pathological patterns
 
@@ -395,7 +408,7 @@ shapes; no claim is made about linearity for pathological *programs* (huge
 
 One interaction with §1.1 is worth ruling out explicitly: the queue-cut defect
 cannot shorten the runs being timed. `matchcap(1)` can only be written where
-`MATCH` is reached, and every one of the four patterns requires a `b` or a `c`
+`MATCH` is reached, and every one of the six patterns requires a `b` or a `c`
 before `MATCH`; the inputs are all `"a" * n`, so no thread ever reaches `MATCH`
 and the simulation necessarily sweeps every position. The measurement is therefore
 of the full linear scan, not of an early bail-out caused by the defect.
@@ -475,7 +488,7 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~4–8 s of test time (11 tests, 0 failures, 2 pending). "pending" =
+take ~5–7 s of test time (15 tests, 0 failures, 4 pending). "pending" =
 `pendingUntilFixed`, i.e. the check currently
 fails and is expected to (it becomes a failure the moment it stops failing).
 
@@ -489,7 +502,7 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 1f | `split` = java, incl. zero-width separators | `EngineAgreementProperties` | 14 fixed cases | **pass** |
 | 1g | `split` on the empty input | `EngineAgreementProperties` | 1 case | **VIOLATED** (§1.2); pending check |
 | 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
-| 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 |
+| 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 6 patterns × 3 lengths | **pass** |
@@ -505,10 +518,10 @@ doubling, against a bound of 8):
 
 | pattern | n = 1000 | n = 2000 | n = 4000 | t(2000)/t(1000) | t(4000)/t(2000) |
 |---|---:|---:|---:|---:|---:|
-| `(a*)*b` | 71.0 | 139.4 | 275.3 | 1.96 | 1.98 |
-| `(a\|aa)*c` | 109.1 | 209.6 | 440.0 | 1.92 | 2.10 |
-| `(a+)+b` | 118.6 | 260.2 | 484.9 | 2.19 | 1.86 |
-| `(a\|a)*b` | 94.9 | 189.1 | 389.1 | 1.99 | 2.06 |
+| `(a*)*b` | 69.8 | 136.7 | 283.9 | 1.96 | 2.08 |
+| `(a\|aa)*c` | 102.0 | 204.5 | 404.7 | 2.00 | 1.98 |
+| `(a+)+b` | 116.4 | 231.5 | 466.7 | 1.99 | 2.02 |
+| `(a\|a)*b` | 89.2 | 183.2 | 355.8 | 2.05 | 1.94 |
 | `(a\|[ab])*c` | 89.5 | 182.1 | 364.6 | 2.03 | 2.00 |
 | `.*b` | 40.2 | 80.5 | 156.2 | 2.00 | 1.94 |
 
