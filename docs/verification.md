@@ -304,10 +304,10 @@ instruction was never evaluated on the next call. The machine answered the quest
 
 **Fix.** `matches` now wraps the body in `try`/`catch` and clears both queues before
 rethrowing, so a machine that threw once throws again on the same program. The contract
-is still "throws", not "works": there is no RE2 lowering for the assertions, and the
-staged matcher the macro emits treats `EMPTY_WIDTH` as a no-op, so an anchored pattern
-run through `"re".regex` silently ignores the assertion (§7). The difference is that the
-failure is now loud and repeatable instead of a one-off.
+is still "throws", not "works": there is no RE2 lowering for the assertions. (The macro
+path is fine here — its codegen aborts at compile time with `Unsupported op:
+EMPTY_WIDTH` rather than matching without the assertion; see §7.) The difference is that
+the failure is now loud and repeatable instead of a one-off.
 
 **Held by.** `DeterminismProperties`, "report the same verdict on a reused RE2Machine
 after a call that threw" — green since the fix. The properties that reuse a machine
@@ -665,12 +665,13 @@ this verification effort:
   `AllSet = [0, 0x1ffff]`, case folding (explicitly TODO in `Inst.matchRune`) and
   code points above the BMP are untested here.
 - **Zero-width assertions beyond `BacktrackVM` and `CPSMatcher`.** The parser now
-  implements `^ $ \b \B \A \z \Z` and both runtime engines evaluate them, but
-  `RE2Machine` cannot lower them (it throws `bad inst: EMPTY_WIDTH`), and the staged
-  matcher that the macro emits treats `EMPTY_WIDTH` as a no-op, so an anchored pattern
-  matched through `"re".regex` ignores the assertion. The suites check the two engines
-  that implement it and nothing else; the `MULTILINE`/`DOTALL` flag machinery around
-  them is not implemented at all.
+  implements `^ $ \b \B \A \z \Z` and those two engines evaluate them. `RE2Machine`
+  cannot lower them — it throws `bad inst: EMPTY_WIDTH` at match time — and the macro's
+  codegen refuses to expand a program containing one (`Unsupported op: EMPTY_WIDTH`, a
+  compile-time abort), so an anchored pattern through `"re".regex` does not compile
+  rather than matching without the assertion. Neither of those is verified here: the
+  suites check only the two engines that implement the assertions, and the
+  `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
   absent from the front end.
 - **Thread-safety / concurrency.** See invariant 3.
