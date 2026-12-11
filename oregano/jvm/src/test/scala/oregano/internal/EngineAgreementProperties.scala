@@ -279,7 +279,16 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       ("x", "abc"),
       (",", ",a,,b,"),
       ("a+", "aaabaa"),
-      ("b", "ab")
+      ("b", "ab"),
+      // separators that can match the empty string: java's rule is to advance one
+      // character past a zero-width match, and the trailing-empty-field rule still
+      // applies. All of these agree.
+      ("a*", "abc"),
+      ("[abc]*", "abc"),
+      (".", "abc"),
+      ("b*", "abc"),
+      ("a*", "aaa"),
+      ("a*", "")
     )
     for ((re, in) <- cases) {
       val expected = JPattern.compile(re).split(in).toList
@@ -297,6 +306,34 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       // no-match fallback never runs for an empty input and the result is an empty
       // array instead of java's single empty field.
       assert(",".regex.split("").toList == List(""), "split(\"\") should be List(\"\")")
+    }
+  }
+
+  it should "return the same unapplySeq groups as java, nulls included" in {
+    // The last public-API surface. java has no unsequenced API, so the oracle is
+    // `Matcher.group(i)`: an unmatched group must come back as null, not be dropped.
+    import oregano.regex
+    import java.util.regex.{Pattern as JPattern}
+
+    def javaGroups(re: String, in: String): List[String] = {
+      val m = JPattern.compile(re).matcher(in)
+      if (!m.matches()) Nil
+      else (1 to m.groupCount()).toList.map(i => Try(m.group(i)).getOrElse(null))
+    }
+
+    val cases = Seq(
+      ("(a)(b)", "ab"),
+      ("(a)|(bc)", "bc"),
+      ("(ab)*c", "ababc"),
+      ("(a*)(a)", "aaa"),
+      ("a*", "")
+    )
+    for ((re, in) <- cases) {
+      val got    = re.regex.unapplySeq(in).map(_.toList).getOrElse(Nil)
+      val expect = javaGroups(re, in)
+      withClue(s"regex='$re' input='$in' java=$expect oregano=$got\n") {
+        got shouldBe expect
+      }
     }
   }
 

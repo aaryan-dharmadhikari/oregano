@@ -251,9 +251,12 @@ character — `while (pos <= len)` — and is **not** applied here (tests and
 documentation only). A `pendingUntilFixed` check in `EngineAgreementProperties`
 carries it. `split` shares the root cause: `",".regex.split("")` returns an empty
 array where java returns a single empty field, and that too is pinned. Splitting a
-*non-empty* input on a separator whose matches are non-empty agrees with
-`java.util.regex.Pattern.split` on all 8 fixed cases tried, including leading and
-trailing empty fields.
+*non-empty* input agrees with `java.util.regex.Pattern.split` on all 14 fixed
+cases tried, including leading and trailing empty fields and separators that can
+match the empty string (`a*`, `[abc]*`, `.`, `b*` — where java's rule is to advance
+one character past a zero-width match and then drop trailing empty fields). The
+empty input is the *only* divergence found across verdicts, captures, prefix, find,
+split and `unapplySeq`.
 
 ## 2. Capture-span sanity
 
@@ -469,8 +472,9 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 | 1c | `RE2Machine` counterexamples pinned individually | `EngineAgreementProperties` | 2 minimal cases | **VIOLATED** (§1.1); pending check |
 | 1d | public `String.regex` macro = java (verdict, offsets, `findPrefixOf`, `findFirstIn`) | `EngineAgreementProperties` | 12 fixed cases | **pass** |
 | 1e | the same on the empty input | `EngineAgreementProperties` | 2 patterns | **VIOLATED** (§1.2); pending check |
-| 1f | `split` = java, non-empty input, non-empty separators | `EngineAgreementProperties` | 8 fixed cases | **pass** |
+| 1f | `split` = java, incl. zero-width separators | `EngineAgreementProperties` | 14 fixed cases | **pass** |
 | 1g | `split` on the empty input | `EngineAgreementProperties` | 1 case | **VIOLATED** (§1.2); pending check |
+| 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 300 × 2 |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
@@ -547,9 +551,9 @@ this verification effort:
   the fixed-corpus smoke result in §1 check 2 is the only agreement evidence for it,
   and it covers inputs whose `MATCH` is reachable only at EOF.
 - **Full-stack equivalence.** The `"re".regex` macro path is now covered for
-  `matches`, `matchesWithCaps`, `findPrefixOf`, `findFirstIn` and `split` over a
-  fixed corpus, with the empty-input exceptions in §1.2. Not covered:
-  `unapplySeq` and zero-width separators in `split`, runtime-built patterns (`Regex.runtime`, which delegates
+  `matches`, `matchesWithCaps`, `findPrefixOf`, `findFirstIn`, `split` and
+  `unapplySeq` over a fixed corpus, with the empty-input exceptions in §1.2. Not
+  covered: runtime-built patterns (`Regex.runtime`, which delegates
   to `scala.util.matching.Regex` and therefore tests Java rather than Oregano),
   arbitrary compile-time patterns beyond those 12, and the staged *linear* engine,
   which is not wired into `Regex` at all (the staging block in `macro.scala` is
