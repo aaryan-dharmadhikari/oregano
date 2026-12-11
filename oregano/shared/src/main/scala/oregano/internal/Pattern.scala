@@ -98,6 +98,29 @@ class PatternBuilder {
             numReps += 1
             Pattern.Cat(List(p, Pattern.Rep0(p, idx)))
 
+        // Every one of the counted forms below compiles the body exactly ONCE and reuses that
+        // same `Pattern` value in each expanded copy. That is what keeps capture numbering equal
+        // to java's: `(a){3}` is one group (id allocated once), written once per copy, so the
+        // last iteration wins -- exactly like the Rep1 case above.
+        case Regex.Opt(r) =>
+            val p = compile(r)
+            Pattern.Alt(p, Pattern.Cat(Nil))
+
+        // `Cat(Nil)` is the identity (it compiles to a nop), so `n == 0` collapses for free.
+        case Regex.Exactly(r, n) =>
+            val p = compile(r)
+            Pattern.Cat(List.fill(n)(p))
+
+        case Regex.AtLeast(r, n) =>
+            val p = compile(r)
+            val idx = numReps
+            numReps += 1
+            Pattern.Cat(List.fill(n)(p) :+ Pattern.Rep0(p, idx))
+
+        case Regex.Between(r, n, m) =>
+            val p = compile(r)
+            Pattern.Cat(List.fill(n)(p) ++ List.fill(m - n)(Pattern.Alt(p, Pattern.Cat(Nil))))
+
         case Regex.Capture(r) =>
             val groupId = nextGroup
             nextGroup += 1
