@@ -17,6 +17,24 @@ enum Pattern {
     case Rep0(pat: Pattern, idx: Int)
     case Capture(groupIdx: Int, pat: Pattern)
 
+    /** A zero-width assertion: matches the empty string, but only where the input is positioned
+      * appropriately. `code` is a bit-flag identifying the assertion, so that (as in RE2) several
+      * could be folded into one mask (see `Prog.startCond`):
+      *
+      *   1  LineStart         `^`   java: Begin  (non-MULTILINE, i.e. only at position 0)
+      *   2  LineEnd           `$`   java: Dollar (end, or before the final terminator)
+      *   4  WordBoundary      `\b`  java: Bound(BOTH)
+      *   8  NonWordBoundary   `\B`  java: Bound(NONE)
+      *  16  InputStart        `\A`  java: Begin
+      *  32  InputEnd          `\z`  java: End  (only at the end of input)
+      *  64  InputEndSansFinal `\Z`  java: Dollar (the same node as a non-MULTILINE `$`)
+      *
+      * These numbers are not RE2's `kEmpty*` ones (`kEmptyBeginLine` is 1, `kEmptyEndLine` 2, but
+      * `kEmptyBeginText`/`kEmptyEndText` are 4/8 and the boundaries 16/32 there); the repo has no
+      * `kEmpty*` definitions to copy, so the layout above is ours and is documented here.
+      */
+    case Emp(code: Int)
+
     def optimize: Pattern = this match {
         case Cat(ps) => Cat {
             ps.flatMap {
@@ -25,6 +43,8 @@ enum Pattern {
             }
         }
         case Alt(p1, p2) => Alt(p1.optimize, p2.optimize)
+        // Emp is atomic: nothing to optimise, and it must not be dropped as if it were empty
+        case Emp(_) => this
         case _ => this
     }
 }
@@ -105,6 +125,15 @@ class PatternBuilder {
             Pattern.Capture(groupId, p)
 
         case Regex.NonCapture(r) => compile(r)
+
+        // zero-width assertions; the codes are documented on `Pattern.Emp`
+        case Regex.LineStart         => Pattern.Emp(1)
+        case Regex.LineEnd           => Pattern.Emp(2)
+        case Regex.WordBoundary      => Pattern.Emp(4)
+        case Regex.NonWordBoundary   => Pattern.Emp(8)
+        case Regex.InputStart        => Pattern.Emp(16)
+        case Regex.InputEnd          => Pattern.Emp(32)
+        case Regex.InputEndSansFinal => Pattern.Emp(64)
 
         // Dot matches any character except newline, there is a flag to change this, could be handled
         // Could keep a Pattern.Dot, but for now, we can use a class that matches all characters except newline as is default

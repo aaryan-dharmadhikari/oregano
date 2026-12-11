@@ -98,11 +98,13 @@ class ProgramCompiler {
   // private def plus(f1: Frag, nongreedy: Boolean): Frag =
   //   Frag(f1.i, star(f1, nongreedy).out)
 
-//   private def empty(op: Int): Frag = {
-//     val f = newInst(InstOp.EMPTY_WIDTH)
-//     prog.getInst(f.i).arg = op
-//     Frag(f.i, f.i << 1)
-//   }
+  // zero-width assertion: `arg` carries the `Pattern.Emp` code, which the engines test against
+  // the input at the current position (see `EmptyWidth` in BacktrackVM.scala).
+    private def empty(op: Int): Frag = {
+        val f = newInst(InstOp.EMPTY_WIDTH)
+        progBuilder.getInst(f.i).arg = op
+        Frag(f.i, f.i << 1)
+    }
 
     private def rune(r: Int, flags: Int): Frag = rune(Array(r), flags)
 
@@ -132,6 +134,7 @@ class ProgramCompiler {
 
     private def compile(re: Pattern): Frag = re match {
         case Pattern.Lit(c) => rune(c, 0)
+        case Pattern.Emp(code) => empty(code)
         case Pattern.Class(diet) =>
             // val runes = diet.toList.sorted
             val runes = Utils.dietToRanges(diet)
