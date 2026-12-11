@@ -37,7 +37,7 @@ private def dietContains(diet: Diet[Int])(using Quotes): Expr[Int] => Expr[Boole
   * separate implementation against which Prog's behaviour is checked). See
   * docs/backoffs-completeness.md ("CPSMatcher the engine: redundant").
   */
-private object CPSMatcher {
+private[oregano] object CPSMatcher {
     private def compile(p: Pattern, input: Expr[CharSequence], noCaps: Int, pos: Expr[Int], cont: Expr[Int] => Expr[Int], groupsExpr: Option[Expr[Array[Int]]])(using Quotes): Expr[Int] = p match {
         case Pattern.Lit(c) => '{if $pos < $input.length && $input.charAt($pos) == ${Expr(c)} then ${cont('{ $pos + 1 })} else -1}
         case Pattern.Class(diet) =>
