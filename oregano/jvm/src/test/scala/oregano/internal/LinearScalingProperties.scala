@@ -114,4 +114,35 @@ class LinearScalingProperties extends AnyFlatSpec {
     }
     succeed
   }
+
+  it should "agree with the static analysis on how each measured loop terminates" in {
+    // Invariant 4 is a wall-clock observation; `ProgAnalysis.loopSafety` is the
+    // structural fact behind it. The classification is asserted per pattern rather than
+    // as "all Consumes", because that is not true: the nested-nullable shapes have an
+    // outer loop whose body can match empty, so the analysis calls them `Guarded` -- they
+    // terminate on the runtime empty-iteration guard, and their linearity at n <= 4000 is
+    // a measurement, not a corollary. Pinning the table means a change in either the
+    // lowering or the analysis shows up here instead of silently changing what invariant
+    // 4 is evidence for.
+    val expected: Map[String, List[ProgAnalysis.LoopKind]] = Map(
+      "(a*)*b"     -> List(ProgAnalysis.LoopKind.Consumes, ProgAnalysis.LoopKind.Guarded),
+      "(a|aa)*c"   -> List(ProgAnalysis.LoopKind.Consumes),
+      "(a+)+b"     -> List.fill(3)(ProgAnalysis.LoopKind.Consumes),
+      "(a|a)*b"    -> List(ProgAnalysis.LoopKind.Consumes),
+      "(a|[ab])*c" -> List(ProgAnalysis.LoopKind.Consumes),
+      ".*b"        -> List(ProgAnalysis.LoopKind.Consumes)
+    )
+    val actual = for (re <- patterns) yield {
+      val pr = Pattern.compile(re)
+      val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+      val findings = ProgAnalysis.loopSafety(prog)
+      info(s"$re -> ${findings.map(_.kind).mkString(", ")}  [${findings.map(_.describe).mkString("; ")}]")
+      re -> findings.map(_.kind)
+    }
+    for ((re, kinds) <- actual) {
+      withClue(s"'$re' classified as $kinds\n") {
+        kinds shouldBe expected(re)
+      }
+    }
+  }
 }

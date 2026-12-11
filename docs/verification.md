@@ -592,6 +592,14 @@ nodes, not branch counts), `(ab|ba)*c` (equal-width alternation of width 2 — t
 case that would break if the router were tightened to treat it as fixed width
 without reproof) and `((ab)+)*c` (three levels of nesting).
 
+**Cross-check with the static analysis.** The same suite asserts what
+`ProgAnalysis.loopSafety` (the CFG analysis from u9, `docs/termination.md`) says about
+each measured program, so the measurement is tied to a structural fact rather than
+standing alone. Five of the six are `Consumes` on every loop; `(a*)*b`'s *outer* loop is
+`Guarded`, because its body `(a*)*` can match empty — its linearity at n ≤ 4000 rests on
+the runtime empty-iteration guard and is a measurement, not a corollary. The table is
+pinned per pattern, so a change in either the lowering or the analysis shows up here.
+
 **These numbers are not reproducible on demand, and the table above should not be
 quoted as a speed.** The build box runs one `taskset -c 0` job at a time but other
 processes share that core, so a second recorded run of the same suite produced
