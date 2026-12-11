@@ -30,19 +30,16 @@ object BacktrackVM {
     def matches(prog: Prog, input: CharSequence): Boolean = {
         val len = input.length
 
-        // Dense id per LOOP instruction, for indexing loopEntry.
-        val numInst = prog.numInst
-        val loopId = new Array[Int](numInst)
-        var numLoops = 0
-        var i = 0
-        while (i < numInst) {
-            if (prog.getInst(i).op == InstOp.LOOP) { loopId(i) = numLoops; numLoops += 1 }
-            i += 1
-        }
+        // The LOOP id map is a property of the program, so it is built once and cached
+        // on it; only the per-match trail (loopEntry) is allocated here.
+        val (loopId, numLoops) = prog.loopTable
         val loopEntry = Array.fill(if (numLoops == 0) 1 else numLoops)(-1)
 
-        // Choice-point stack as parallel arrays.
-        var cap = 16
+        // Choice-point stack as parallel arrays, pre-sized from the program: a program
+        // small enough to fit the floor never regrows, and a bigger one starts at its
+        // own instruction count instead of doubling up from 16. Loops still deepen the
+        // stack with the input, so the grow path stays.
+        var cap = if (prog.numInst > 16) prog.numInst else 16
         var csPc    = new Array[Int](cap)
         var csPos   = new Array[Int](cap)
         var csLoop  = new Array[Int](cap) // loop id whose entry to restore, or -1
