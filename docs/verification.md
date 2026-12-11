@@ -74,7 +74,7 @@ to un-pend it) once the engine is fixed.
 **Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`), two green checks
 and two pending:
 
-1. **Green.** 300 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
+1. **Green.** 1,000 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
    java. Engines that *throw* are reported as a distinct outcome
    (`Left("… threw …")`) rather than silently skipped, and the property
    self-checks for **non-vacuity** (the sample must contain both accepting and
@@ -118,7 +118,7 @@ the greedy/leftmost-first precedence rules and the anchoring convention at once.
 `\d \D \w \W \s \S`; `.`; `|`; concatenation; `*`; `+`; capturing `(…)` and
 non-capturing `(?:…)`; nesting depth ≤ 2; length ≤ 30. Inputs: ≤ 6 characters
 over `{a, b, c}` for the sampled properties, plus the 8 fixed long inputs above.
-300 cases per property.
+1,000 cases per property.
 
 The generator is checked to be productive rather than assumed so: 4,000 draw
 attempts yield 3,463 patterns (the rest are dropped by `suchThat`), and **all
@@ -233,8 +233,22 @@ full match is a well-formed set of spans:
    and not the other);
 5. the set of set spans is **laminar**: any two spans are nested or disjoint.
 
-**Check.** `CaptureSanityProperties` (`oregano/shared/src/test`), 300 generated
-cases; (1)–(4) in one property, (5) in a second.
+**Check.** Two halves.
+
+*Well-formedness* — `CaptureSanityProperties` (`oregano/shared/src/test`), 300
+generated cases; (1)–(4) in one property, (5) in a second. No java involved, so
+this runs on the JVM, Scala.js and Scala Native.
+
+*Offset parity* — `EngineAgreementProperties` (`oregano/jvm/src/test`), the same
+generator restricted to patterns in which **no capturing group is quantified**
+(`(...)*`, `(...)+` excluded; detected syntactically as `)` followed by `*`/`+`,
+which is exact because the generated classes hold letters only). For 1,000 generated
+cases it asserts the strong form of the statement: not merely that the spans are
+sane, but that `arr(2i), arr(2i+1)` equals `java.Matcher.start(i), end(i)` for every
+group `i`, with unset groups on both sides (`java` throws `IllegalStateException`
+for an unmatched group; Oregano reports `-1, -1`). This is where invariant 2 makes
+a *parity* claim rather than a sanity one, and the restriction is the precise
+boundary of that claim.
 
 Clause (5) is worth stating explicitly rather than treating as a nicety: a
 capture is written between its own entry and exit, so a correct rollback makes
@@ -246,18 +260,22 @@ any future "bug-for-bug compatibility" patch that reintroduced the leak.
 
 **Domain.** As invariant 1 (same generator, including patterns where a capturing
 group sits inside a quantified subexpression — the region where Java's leak
-lives and where Oregano's rollback is load-bearing).
+lives and where Oregano's rollback is load-bearing). For offset parity, the same
+generator minus quantified capturing groups.
 
-**Exclusions.** Spans are **not** compared against `java.util.regex` here: inside
-a quantified capturing group the offsets legitimately differ (the leak). Java
-parity for captures is asserted text-wise by `RegexPropertyTests`
+**Exclusions.** Inside a quantified capturing group the offsets legitimately
+differ from java (the leak), so offset parity stops at that boundary — the
+sanity clauses still apply there, and clause (5) is what rules the leak out.
+Text-level parity is asserted separately by `RegexPropertyTests`
 (`genCaptureSafeRegex`) and offset-wise on wart-free fixed patterns by
 `StagedProgCaptureDifferentialTests`. `BacktrackVM` has no capture support at all
 (boolean only), so it contributes nothing here. The linear engine's
 `matchcap`/`submatches` are not checked for span sanity or parity — only its
-verdict is (invariants 1 and 4). Captures from `Regex`'s public
-`matchesWithCaps` path (staged) are covered only indirectly, via invariant 5's
-staged-Prog-vs-staged-CPS slot comparison.
+verdict is (invariants 1 and 4), and §1.1 means its capture buffer is not to be
+trusted anyway. Captures from `Regex`'s public `matchesWithCaps` path are covered
+only indirectly, via invariant 5's staged-Prog-vs-staged-CPS slot comparison; the
+public façade's runtime path delegates to `scala.util.matching.Regex`, i.e. to
+java, so testing it would test Java rather than Oregano.
 
 ## 3. Determinism
 
@@ -411,10 +429,11 @@ fails and is expected to (it becomes a failure the moment it stops failing).
 
 | # | invariant | suite | cases | result |
 |---|---|---|---:|---|
-| 1a | `BacktrackVM` = `CPSMatcher` = java on full match | `EngineAgreementProperties` | 300 + 8 long | **pass** |
-| 1b | `RE2Machine` vs java, full generated domain | `EngineAgreementProperties` | 300 | **VIOLATED** (§1.1); pending check |
+| 1a | `BacktrackVM` = `CPSMatcher` = java on full match | `EngineAgreementProperties` | 1,000 + 8 long | **pass** |
+| 1b | `RE2Machine` vs java, full generated domain | `EngineAgreementProperties` | 1,000 | **VIOLATED** (§1.1); pending check |
 | 1c | `RE2Machine` counterexamples pinned individually | `EngineAgreementProperties` | 2 minimal cases | **VIOLATED** (§1.1); pending check |
-| 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 300 × 2 | **pass** |
+| 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 300 × 2 |
+| 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 4 patterns × 3 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 10,969 × 2 sweeps | **pass** |

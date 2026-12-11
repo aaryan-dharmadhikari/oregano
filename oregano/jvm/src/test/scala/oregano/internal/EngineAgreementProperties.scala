@@ -41,7 +41,7 @@ import scala.util.{Failure, Success, Try}
 class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
-    PropertyCheckConfiguration(minSuccessful = 300)
+    PropertyCheckConfiguration(minSuccessful = 1000)
 
   /** Run one engine, recording a crash as a distinct outcome instead of letting it
     * masquerade as a skipped case. */
@@ -132,6 +132,63 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     }
     succeed
   }
+
+  /** Patterns from the same generator in which no *capturing* group is quantified.
+    * Java's documented capture leak lives precisely in a quantified capturing group
+    * (`(a)*` keeps the last iteration's offsets after a backtrack that should have
+    * unset them), so that is the one place offsets may legitimately differ; outside
+    * it, offsets are supposed to be comparable. Detected syntactically (`)` followed
+    * by `*` or `+`), which is exact for this generator: classes hold letters only,
+    * so a `)` inside `[…]` cannot occur. */
+  private def noQuantifiedGroup(re: String): Boolean = {
+    var i = 0
+    var ok = true
+    while (i < re.length - 1 && ok) {
+      if (re.charAt(i) == ')' && (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+')) ok = false
+      i += 1
+    }
+    ok
+  }
+
+  private val genUnquantifiedGroups: org.scalacheck.Gen[String] =
+    InvariantGenerators.genRegex.suchThat(noQuantifiedGroup)
+
+  it should "report the same capture offsets as java.util.regex when no group is quantified" in {
+    // Invariant 2's differential half (JVM-only, because the oracle is java). Invariant
+    // 2 proper asserts *well-formedness* of spans without java; this asserts the
+    // stronger property where it is legitimately achievable: outside the leak, the
+    // spans must be the same numbers java reports, not merely sane ones.
+    import java.util.regex.{Pattern as JPattern}
+    forAll(genUnquantifiedGroups, InvariantGenerators.genInput) { (re, in) =>
+      val jp = Try(JPattern.compile(re))
+      val pr = InvariantGenerators.compileProg(re)
+      if (jp.isSuccess && pr.isDefined) {
+        val (parsed, _) = pr.get
+        val ncap        = parsed.groupCount // java groups + 1 (includes group 0)
+        val matcher     = jp.get.matcher(in)
+        val caps        = CPSMatcher.matchesWithCaps(parsed.pattern, parsed.groupCount, in)
+        def javaSpan(i: Int): (Int, Int) =
+          Try((matcher.start(i), matcher.end(i))).getOrElse((-1, -1))
+        withClue(s"regex='$re' input='$in'\njava=${javaDesc(matcher)}\ncps=${caps.map(_.mkString(",")).getOrElse("<no match>")}\n") {
+          matcher.matches() shouldBe caps.isDefined
+          caps.foreach { arr =>
+            arr.length shouldBe 2 * ncap
+            var i = 0
+            while (i < ncap) {
+              val (js, je) = javaSpan(i)
+              (arr(2 * i), arr(2 * i + 1)) shouldBe (js, je)
+              i += 1
+            }
+          }
+        }
+      } else succeed
+    }
+    succeed
+  }
+
+  private def javaDesc(m: java.util.regex.Matcher): String =
+    if (!m.matches()) "no match"
+    else (0 to m.groupCount()).map(i => s"$i=${Try((m.start(i), m.end(i))).getOrElse("unset")}").mkString(" ")
 
   // ── the linear engine: only fixed corpora, no generated-domain claim ──
 
