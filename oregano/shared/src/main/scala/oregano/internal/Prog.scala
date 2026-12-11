@@ -10,6 +10,23 @@ import scala.quoted.*
 final case class Prog(insts: IArray[Inst], start: Int, numCap: Int) {
     def getInst(pc: Int): Inst = insts(pc)
     def numInst: Int = insts.length
+
+    /** Dense id per LOOP instruction, plus the number of loops, computed once for the
+      * program and read-only afterwards. `_1(pc)` is the id of a LOOP instruction (0
+      * for every other pc, which must not be read) and `_2` is the number of ids, so a
+      * matcher can index its per-loop trail by id without rebuilding this each call.
+      */
+    private[internal] lazy val loopTable: (Array[Int], Int) = {
+        val ids = new Array[Int](numInst)
+        var n = 0
+        var i = 0
+        while (i < numInst) {
+            if (insts(i).op == InstOp.LOOP) { ids(i) = n; n += 1 }
+            i += 1
+        }
+        (ids, n)
+    }
+
     def skipNop(pc: Int): Inst = {
         var i = insts(pc)
         var currentPc = pc
