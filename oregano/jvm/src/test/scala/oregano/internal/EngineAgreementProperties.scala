@@ -1,0 +1,428 @@
+/*
+ * Copyright 2024 Oregano Contributors <https://github.com/j-mie6/oregano/graphs/contributors>
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+package oregano.internal
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers.*
+import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
+
+import scala.util.{Failure, Success, Try}
+
+/** Invariant 1 of `docs/verification.md`: **engine agreement**.
+  *
+  * For every (pattern, input) drawn from the supported subset, the independent
+  * realisations of a full match must agree:
+  *
+  *   - `BacktrackVM`  — explicit choice-point stack over the Prog IR (runtime),
+  *   - `CPSMatcher`   — continuation-passing matcher over `Pattern` (runtime),
+  *   - `RE2Machine`   — Thompson/Pike NFA simulation over the Prog IR (runtime),
+  *   - `java.util.regex.Pattern.matches` — the external oracle.
+  *
+  * The engines are structurally unrelated (stack of alternative PCs vs. staged
+  * continuations vs. a thread list), so agreement is not a tautology: it says the
+  * Prog lowering, the greedy/leftmost-first precedence rules and the anchoring
+  * convention are the same in all three. JVM-only because `java.util.regex` is
+  * the oracle.
+  *
+  * **This suite records a real defect in `RE2Machine`.** The linear engine drops
+  * every lower-priority thread as soon as *any* thread reaches `MATCH` — even when
+  * that is before end-of-input and therefore not an accepted (anchored) match.
+  * `RE2Machine("a|ab")("ab")` is `false` where `java`/`BacktrackVM`/`CPSMatcher` all
+  * say `true`: the left alternative matches the proper prefix "a", the engine cuts
+  * the queue there, and the right alternative (which would match the whole input)
+  * is discarded. The two checks that describe this are `pendingUntilFixed` so they
+  * stay executable and keep the build green while the bug is unfixed; they start
+  * *failing*, prompting their own removal, as soon as `RE2Machine` is corrected.
+  * See `docs/verification.md` §1 and §6.
+  */
+class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
+
+  implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
+    PropertyCheckConfiguration(minSuccessful = 1000)
+
+  /** Run one engine, recording a crash as a distinct outcome instead of letting it
+    * masquerade as a skipped case. */
+  private def verdict(engine: String)(f: => Boolean): Either[String, Boolean] =
+    Try(f) match {
+      case Success(b) => Right(b)
+      case Failure(e) => Left(s"$engine threw ${e.getClass.getName}: ${e.getMessage}")
+    }
+
+  /** All three engines plus the oracle for one case; `None` if the front end or java
+    * rejects the generated pattern. */
+  private def observe(re: String, in: String): Option[(Either[String, Boolean], Either[String, Boolean], Either[String, Boolean], Boolean)] = {
+    val parsed = Try {
+      val pr = Pattern.compile(re)
+      val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+      (
+        verdict("BacktrackVM")(BacktrackVM.matches(prog, in)),
+        verdict("CPSMatcher")(CPSMatcher.matches(pr.pattern, pr.groupCount, in)),
+        verdict("RE2Machine")(RE2Machine(prog).matches(in))
+      )
+    }
+    for {
+      engines <- parsed.toOption
+      oracle <- Try(java.util.regex.Pattern.matches(re, in)).toOption
+    } yield (engines._1, engines._2, engines._3, oracle)
+  }
+
+  // ── the verified part: the backtracking engines agree with java ──
+
+  it should "agree with java.util.regex on full match (BacktrackVM and CPSMatcher)" in {
+    var accepted = 0
+    var rejected = 0
+
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      observe(re, in).foreach { (vm, cps, _, jre) =>
+        if (jre) accepted += 1 else rejected += 1
+
+        withClue(s"regex='$re' input='$in' java=$jre vm=$vm cps=$cps\n") {
+          vm shouldBe Right(jre)
+          cps shouldBe Right(jre)
+        }
+      }
+    }
+
+    // Non-vacuity: an agreement property is worthless if every generated case is a
+    // non-match (or every one a match).
+    withClue(s"generated sample must contain both accepting and rejecting cases (accepted=$accepted rejected=$rejected)\n") {
+      accepted should be > 0
+      rejected should be > 0
+    }
+    succeed
+  }
+
+  it should "agree with java.util.regex on long inputs for fixed-width and one-level loops" in {
+    // Deliberately a FIXED list, not a generated ladder. Widening the inputs of
+    // *generated* patterns is not a sound design here: the backtracking engines (and
+    // java.util.regex itself) are exponential on nested ambiguous loops, so a random
+    // pattern like `((a*)*)*b` on 16 characters does not finish — this suite hung for
+    // over twelve minutes of CPU before the ladder was replaced. These eight cases are
+    // all fixed-width or single-level loops, where the search is polynomial, and they
+    // exercise the part that only long inputs reach: the Backoffs `(width, count)`
+    // arithmetic over a run of dozens/hundreds of iterations, and the exit continuation
+    // at every prefix of that run.
+    val cases = Seq(
+      ("(ab)*c", "ab" * 60 + "c", true),
+      ("(ab)*c", "ab" * 60, false),          // no trailing c: must backtrack the whole run
+      ("a*b", "a" * 300 + "b", true),
+      ("a*b", "a" * 300, false),
+      ("(?:ab)*c", "ab" * 40 + "c", true),
+      ("(ab)+c", "ab" * 40 + "c", true),
+      ("(a|b)*c", "ab" * 40 + "c", true),
+      ("[abc]*", "abc" * 40, true)
+    )
+    for ((re, in, expected) <- cases) {
+      val jre = java.util.regex.Pattern.matches(re, in)
+      withClue(s"regex='$re' input of length ${in.length} java=$jre\n") {
+        jre shouldBe expected
+        BacktrackVM.matches(InvariantGenerators.compileProg(re).get._2, in) shouldBe jre
+        val pr = Pattern.compile(re)
+        CPSMatcher.matches(pr.pattern, pr.groupCount, in) shouldBe jre
+        if (!re.contains("|")) {
+          val _ = assert(
+            RE2Machine(InvariantGenerators.compileProg(re).get._2).matches(in) == jre,
+            "RE2Machine disagreed with java on an alternation-free pattern"
+          )
+        }
+      }
+    }
+    succeed
+  }
+
+  /** Patterns from the same generator in which no *capturing* group is quantified.
+    * Java's documented capture leak lives precisely in a quantified capturing group
+    * (`(a)*` keeps the last iteration's offsets after a backtrack that should have
+    * unset them), so that is the one place offsets may legitimately differ; outside
+    * it, offsets are supposed to be comparable. Detected syntactically (`)` followed
+    * by `*` or `+`), which is exact for this generator: classes hold letters only,
+    * so a `)` inside `[…]` cannot occur. */
+  private def noQuantifiedGroup(re: String): Boolean = {
+    var i = 0
+    var ok = true
+    while (i < re.length - 1 && ok) {
+      if (re.charAt(i) == ')' && (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+')) ok = false
+      i += 1
+    }
+    ok
+  }
+
+  private val genUnquantifiedGroups: org.scalacheck.Gen[String] =
+    InvariantGenerators.genRegex.suchThat(noQuantifiedGroup)
+
+  it should "report the same capture offsets as java.util.regex when no group is quantified" in {
+    // Invariant 2's differential half (JVM-only, because the oracle is java). Invariant
+    // 2 proper asserts *well-formedness* of spans without java; this asserts the
+    // stronger property where it is legitimately achievable: outside the leak, the
+    // spans must be the same numbers java reports, not merely sane ones.
+    import java.util.regex.{Pattern as JPattern}
+    forAll(genUnquantifiedGroups, InvariantGenerators.genInput) { (re, in) =>
+      val jp = Try(JPattern.compile(re))
+      val pr = InvariantGenerators.compileProg(re)
+      if (jp.isSuccess && pr.isDefined) {
+        val (parsed, _) = pr.get
+        val ncap        = parsed.groupCount // java groups + 1 (includes group 0)
+        val matcher     = jp.get.matcher(in)
+        val caps        = CPSMatcher.matchesWithCaps(parsed.pattern, parsed.groupCount, in)
+        def javaSpan(i: Int): (Int, Int) =
+          Try((matcher.start(i), matcher.end(i))).getOrElse((-1, -1))
+        withClue(s"regex='$re' input='$in'\njava=${javaDesc(matcher)}\ncps=${caps.map(_.mkString(",")).getOrElse("<no match>")}\n") {
+          matcher.matches() shouldBe caps.isDefined
+          caps.foreach { arr =>
+            arr.length shouldBe 2 * ncap
+            var i = 0
+            while (i < ncap) {
+              val (js, je) = javaSpan(i)
+              (arr(2 * i), arr(2 * i + 1)) shouldBe (js, je)
+              i += 1
+            }
+          }
+        }
+      } else succeed
+    }
+    succeed
+  }
+
+  private def javaDesc(m: java.util.regex.Matcher): String =
+    if (!m.matches()) "no match"
+    else (0 to m.groupCount()).map(i => s"$i=${Try((m.start(i), m.end(i))).getOrElse("unset")}").mkString(" ")
+
+  it should "agree with java's lookingAt on the prefix semantics of CPSMatcher.find" in {
+    // Invariant 1's prefix half. Everything else here is full match (anchored both
+    // ends); `CPSMatcher.find` runs with `anchorEnd = false`, i.e. prefix semantics,
+    // and it is the function behind the macro's `findPrefixOf`. java's `lookingAt`
+    // is the matching oracle: leftmost, greedy, but not required to reach the end.
+    import java.util.regex.{Pattern as JPattern}
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      val pr = InvariantGenerators.compileProg(re)
+      val jp = Try(JPattern.compile(re))
+      if (pr.isDefined && jp.isSuccess) {
+        val (parsed, _) = pr.get
+        val expect = Try { val m = jp.get.matcher(in); m.lookingAt() }.getOrElse(false)
+        withClue(s"regex='$re' input='$in' java(lookingAt)=$expect\n") {
+          CPSMatcher.find(parsed.pattern, parsed.groupCount, in) shouldBe expect
+        }
+      } else succeed
+    }
+    succeed
+  }
+
+  it should "agree with java on the whole Theorem 1 corpus, not just with its sibling" in {
+    // Invariant 5 compares two Oregano engines (staged Prog vs staged CPS). Two engines
+    // can agree on the same wrong answer — a shared lowering bug, a shared anchoring
+    // assumption. java is the tie-break: same corpus, same exhaustive string space,
+    // verdicts must match the external oracle too. This is the only place the theorem's
+    // corpus faces something that is not itself Oregano.
+    import java.util.regex.{Pattern as JPattern}
+    var checked = 0
+    for (f <- BackoffsFamilies.all; s <- f.strings) {
+      val expect = Try(JPattern.compile(f.label).matcher(s).matches()).getOrElse(false)
+      withClue(s"family='${f.label}' input='$s' java=$expect stagedProg=${f.prog(s)} stagedCPS=${f.cps(s)}\n") {
+        f.prog(s) shouldBe expect
+        f.cps(s) shouldBe expect
+      }
+      checked += 1
+    }
+    info(s"checked $checked (family, string) pairs against java")
+  }
+
+  // ── full stack: the public `"re".regex` macro path ──
+
+  it should "agree with java.util.regex through the public String.regex macro" in {
+    // §7 said the public façade was exercised by its own unit suites and not by these
+    // invariants. It is now checked here. `"re".regex` expands to `internal.compileMacro`
+    // and stages `BacktrackingProgMatcher.genMatcher` at compile time, so this is the
+    // real Oregano pipeline end to end: parser -> Pattern -> Prog -> staged matcher,
+    // behind the public `Regex` API. Literal patterns only, because the macro needs
+    // them; that is why this is a fixed corpus and not a property.
+    import java.util.regex.{Pattern as JPattern}
+    import oregano.regex
+
+    def check(re: String, in: String, r: oregano.Regex[?]): Unit = {
+      val jp = JPattern.compile(re)
+      val full = jp.matcher(in)
+      val fullVerdict = full.matches()
+      withClue(s"regex='$re' input='$in' (full match)\n") {
+        r.matches(in) shouldBe fullVerdict
+      }
+      if (fullVerdict) {
+        val caps = r.matchesWithCaps(in)
+        val ncap = parsedGroupCount(re)
+        withClue(s"regex='$re' input='$in' (captures)\n") {
+          caps shouldBe defined
+          val arr = caps.get
+          arr.length shouldBe 2 * ncap
+          var i = 0
+          while (i < ncap) {
+            val jm = jp.matcher(in); jm.matches()
+            val expect = Try((jm.start(i), jm.end(i))).getOrElse((-1, -1))
+            (arr(2 * i), arr(2 * i + 1)) shouldBe expect
+            i += 1
+          }
+        }
+      } else r.matchesWithCaps(in) shouldBe None
+
+      val prefix = Try { val m = jp.matcher(in); if (m.lookingAt()) Some(m.group(0)) else None }.getOrElse(None)
+      withClue(s"regex='$re' input='$in' (findPrefixOf)\n") { r.findPrefixOf(in) shouldBe prefix }
+
+      val first = Try { val m = jp.matcher(in); if (m.find()) Some(m.group(0)) else None }.getOrElse(None)
+      withClue(s"regex='$re' input='$in' (findFirstIn)\n") { r.findFirstIn(in) shouldBe first }
+    }
+
+    // alternation that completes on a prefix — the shape RE2Machine gets wrong (§1.1)
+    check("a|ab", "ab", "a|ab".regex)
+    check("a|ab", "a", "a|ab".regex)
+    // nested loops, no alternation — the second RE2Machine counterexample
+    check("b*(([b][a]))*", "ba", "b*(([b][a]))*".regex)
+    // fixed-width loop, Backoffs fast path, accepting and rejecting
+    check("(ab)*c", "abababc", "(ab)*c".regex)
+    check("(ab)*c", "ababab", "(ab)*c".regex)
+    // optional-looking capture via an alternation, with a group left unset
+    check("(a)|(bc)", "bc", "(a)|(bc)".regex)
+    // classes: plain, negated, range, dot
+    check("[abc]+", "cab", "[abc]+".regex)
+    check("[^ab]+c", "cccc", "[^ab]+c".regex)
+    check("[a-c]*", "abcabc", "[a-c]*".regex)
+    check(".+c", "abc", ".+c".regex)
+    // greedy backtracking that must give characters back
+    check("a*a", "aaaa", "a*a".regex)
+    check("(a*)(a)", "aaa", "(a*)(a)".regex)
+  }
+
+  it should "find a zero-width match at position 0 of an empty input (known findFirstIn defect)" in {
+    import oregano.regex
+    pendingUntilFixed {
+      // `macro.scala:76-85` generates `while (pos < len)`, so with `len == 0` the loop
+      // body never runs and any pattern that matches "" reports no match at all.
+      // `findPrefixOf` is unaffected: it calls the prefix finder at position 0 without
+      // a loop, and `java.util.regex.Matcher.find` returns Some("") here.
+      assert(".*".regex.findFirstIn("") == Some(""), "findFirstIn(\"\") should be Some(\"\") for .*")
+      assert("a*".regex.findFirstIn("") == Some(""), "findFirstIn(\"\") should be Some(\"\") for a*")
+    }
+  }
+
+  it should "split like java.util.regex on separators that match non-empty text" in {
+    // Last uncovered public-API surface (§7): `split`. Restricted to separators whose
+    // matches are non-empty and inputs that are non-empty, which is exactly where java's
+    // semantics are unambiguous (no zero-width-match rules, no end-of-input rules).
+    import java.util.regex.{Pattern as JPattern}
+    import oregano.regex
+    val cases = Seq(
+      ("a", "banana"),
+      ("a|c", "abc"),
+      ("[abc]", "abc"),
+      ("(ab)*c", "ababc"),
+      ("x", "abc"),
+      (",", ",a,,b,"),
+      ("a+", "aaabaa"),
+      ("b", "ab"),
+      // separators that can match the empty string: java's rule is to advance one
+      // character past a zero-width match, and the trailing-empty-field rule still
+      // applies. All of these agree.
+      ("a*", "abc"),
+      ("[abc]*", "abc"),
+      (".", "abc"),
+      ("b*", "abc"),
+      ("a*", "aaa"),
+      ("a*", "")
+    )
+    for ((re, in) <- cases) {
+      val expected = JPattern.compile(re).split(in).toList
+      val got      = re.regex.split(in).toList
+      withClue(s"regex='$re' input='$in' java=$expected oregano=$got\n") {
+        got shouldBe expected
+      }
+    }
+  }
+
+  it should "split the empty input into one empty field (known defect)" in {
+    import oregano.regex
+    pendingUntilFixed {
+      // Same root cause as §1.2: `macro.scala` emits `while (pos < len)`, so the
+      // no-match fallback never runs for an empty input and the result is an empty
+      // array instead of java's single empty field.
+      assert(",".regex.split("").toList == List(""), "split(\"\") should be List(\"\")")
+    }
+  }
+
+  it should "return the same unapplySeq groups as java, nulls included" in {
+    // The last public-API surface. java has no unsequenced API, so the oracle is
+    // `Matcher.group(i)`: an unmatched group must come back as null, not be dropped.
+    import oregano.regex
+    import java.util.regex.{Pattern as JPattern}
+
+    def javaGroups(re: String, in: String): List[String] = {
+      val m = JPattern.compile(re).matcher(in)
+      if (!m.matches()) Nil
+      else (1 to m.groupCount()).toList.map(i => Try(m.group(i)).getOrElse(null))
+    }
+
+    val cases = Seq(
+      ("(a)(b)", "ab"),
+      ("(a)|(bc)", "bc"),
+      ("(ab)*c", "ababc"),
+      ("(a*)(a)", "aaa"),
+      ("a*", "")
+    )
+    for ((re, in) <- cases) {
+      val got    = re.regex.unapplySeq(in).map(_.toList).getOrElse(Nil)
+      val expect = javaGroups(re, in)
+      withClue(s"regex='$re' input='$in' java=$expect oregano=$got\n") {
+        got shouldBe expect
+      }
+    }
+  }
+
+  /** Java group count for `re`, including group 0, or 1 if java rejects it. */
+  private def parsedGroupCount(re: String): Int =
+    Try(java.util.regex.Pattern.compile(re).matcher("").groupCount() + 1).getOrElse(1)
+
+  // ── the linear engine: only fixed corpora, no generated-domain claim ──
+
+  // There is deliberately no generated "RE2Machine agrees with java" property here.
+  // An earlier version restricted it to alternation-free patterns, on the strength of
+  // a 361-case sample with no mismatch; that restriction is false. The defect is not
+  // about `|`: it fires whenever a MATCH thread sits ahead of a still-live thread in
+  // the priority order at a mid-input position, which nested loops reach without any
+  // alternation. Counterexample: `b*(([b][a]))*` on "ba" — the `b*` exit chain places
+  // MATCH before the thread that consumes "a", so the cut discards the only thread
+  // that could finish the match. The linear engine therefore has no green
+  // agreement claim; what it has is the fixed long-input corpus below, the fixed
+  // hand-written corpora in RuntimeLinearMatcherTests, and the pending checks.
+
+  // ── the known violation, kept executable ──
+
+  it should "reproduce the known RE2Machine queue-cut defect (two minimal counterexamples)" in {
+    pendingUntilFixed {
+      // (1) alternation: the left alternative matches the proper prefix "a"; when it
+      // reaches MATCH at position 1 (before end-of-input) the engine cuts the queue,
+      // discarding the right alternative, which would have matched the whole input.
+      val _ = assert(
+        RE2Machine(InvariantGenerators.compileProg("a|ab").get._2).matches("ab"),
+        "RE2Machine dropped the right alternative of a|ab on \"ab\""
+      )
+      // (2) no alternation at all: the same cut, reached through nested loops.
+      val _ = assert(
+        RE2Machine(InvariantGenerators.compileProg("b*(([b][a]))*").get._2).matches("ba"),
+        "RE2Machine dropped the thread that consumes \"a\" in b*(([b][a]))* on \"ba\""
+      )
+    }
+  }
+
+  it should "agree with java.util.regex in RE2Machine on the full generated domain (known violation)" in {
+    pendingUntilFixed {
+      forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+        observe(re, in).foreach { (_, _, re2, jre) =>
+          withClue(s"regex='$re' input='$in' java=$jre re2=$re2\n") {
+            // The other two engines are asserted by the suite's green checks, so a
+            // failure here is a RE2Machine disagreement, not a VM/CPS regression.
+            re2 shouldBe Right(jre)
+          }
+        }
+      }
+    }
+  }
+}
