@@ -143,11 +143,17 @@ attempts yield 3,463 patterns (the rest are dropped by `suchThat`), and **all
 as unparseable. Among them `.` occurs 234 times, a predefined-class escape 1,144
 times, a negated class 581 times, `|` 918 times and a capturing group 1,659 times.
 
-**Exclusions.** `?`, `{n,m}` and lazy quantifiers are outside the domain because
-the parser (`parser.scala`) has no postfix production for them; `^`, `$`, `\b`,
-lookaround, backreferences and named groups likewise have no production, so they
-cannot reach an engine through the string API at all. `&&` class intersection is
-supported by the parser but not generated.
+**Exclusions.** Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are outside the
+domain: Oregano has no laziness, and the parser now *rejects* them rather than
+reading them as the greedy `(a*)?`, because that reading accepts more strings than
+java's lazy form (`a+?b` would match `"b"`, which java rejects). Lookaround,
+backreferences and named groups have no production at all, so they cannot reach an
+engine through the string API. `&&` class intersection is supported by the parser
+but not generated; `\p{IsGreek}`-style Unicode properties and the
+`UNICODE_CHARACTER_CLASS` names are neither implemented nor generated; `\G` is
+declared in the AST but has no production. A quantifier after `\Q…\E` binds to the
+last quoted character, as in java (`\Qab\E?` is `ab?`); the generator emits quotes
+bare, so that binding is exercised only by the fixed cases of check 4.
 
 Two consequences of the alphabet deserve stating rather than glossing. First,
 `.` is only tested as "matches exactly one non-newline character" — inputs never
@@ -272,6 +278,42 @@ match the empty string (`a*`, `[abc]*`, `.`, `b*` — where java's rule is to ad
 one character past a zero-width match and then drop trailing empty fields). The
 empty input is the *only* divergence found across verdicts, captures, prefix, find,
 split and `unapplySeq`.
+
+### 1.3 Known violation: `RE2Machine` is not exception-safe
+
+**Invariant violated.** Invariant 3, for the one engine that throws. A call that fails
+with `bad inst: EMPTY_WIDTH` leaves the instance's first queue populated, so the next
+call on the same instance finds the slot already taken, skips the unsupported
+instruction, and returns a verdict instead of failing the same way.
+
+**Call sequence** (`\A`, one instance, nothing changed between calls):
+
+```
+call 1 on ""   ->  throw(bad inst: EMPTY_WIDTH)
+call 2 on "a"  ->  false        <- answers where it must throw
+call 3 on ""   ->  throw(bad inst: EMPTY_WIDTH)
+```
+
+**Mechanism.** `RE2Machine.matches` seeds the first queue with `add(prog.start, 0, …)`.
+`add` throws on `InstOp.EMPTY_WIDTH` (it has no lowering for the zero-width assertions
+u3 wired through the parser), *after* writing the thread slot for the position it was
+asked to add. The exception escapes `matches` without clearing or resetting either
+queue, so on the next call the same `add` finds the slot occupied and returns without
+reaching the throw — the instruction is silently skipped and the machine reports the
+verdict of a program that never evaluated the assertion.
+
+**Consequences for this document.** Two, both visible in the suites rather than hidden:
+
+- Every property that reuses a machine across inputs skips programs containing
+  `EMPTY_WIDTH`, and the skip is explicit (`hasEmptyWidth`) rather than an accidental
+  `whenever`. Those patterns are still checked for agreement in invariant 1, where each
+  call gets a fresh machine and the exception is part of the observation.
+- The leak itself is pinned as `pendingUntilFixed`
+  ("report the same verdict on a reused RE2Machine after a call that threw"), so fixing
+  it either way — an RE2 lowering for the assertions, or clearing the queues when an
+  exception escapes — turns the pinned test red and forces this section to be rewritten.
+
+**Not claimed.** That `RE2Machine` is correct on any pattern. §1.1 shows it is not.
 
 ## 2. Capture-span sanity
 
@@ -571,15 +613,14 @@ must be re-measured with the JMH harness under `benchmark/`, not with ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the worktree: 150 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 274 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
-  4 pending — 6.5 s. The five suites coexist with the repo's existing ~135 tests
+  5 pending The five suites coexist with the repo's existing ~135 tests
   and add a few seconds of wall-clock, dominated by invariant 5's two exhaustive
   sweeps.
 - **The three shared suites on Scala.js.** `oreganoJS/testOnly` of
   `CaptureSanityProperties`, `DeterminismProperties` and
-  `BackoffsCompletenessProperties`: 8 tests, 0 failed — 2.7 s of test time after a
-  96 s compile. This is evidence for the "no platform dependency" claim in the
+  `BackoffsCompletenessProperties`: 8 tests, 0 failed, 1 pending This is evidence for the "no platform dependency" claim in the
   header, and it is the *only* evidence for it: Scala Native was not run here.
 - **Generator productivity.** 3,463 of 3,463 generated patterns compile (see §1
   Domain), so the agreement properties are not passing vacuously over a domain of
@@ -626,3 +667,29 @@ this verification effort:
 - **Memory/stack bounds.** `EngineStackRobustnessTests` covers the CPS stack
   limit separately; the allocation claims in `docs/backoffs-completeness.md` are
   JMH/GC-profiler measurements, not assertions in this suite.
+
+## 8. The proofs in a theorem solver
+
+`formal/` is a separate Lean 4 project (no Mathlib) that turns Theorem 1 of
+`backoffs-completeness.md` into theorems. `lake build` is green and `Check.lean` prints
+what each one rests on: `propext` and `Quot.sound` for the two logical results, no
+axioms at all for the two computational ones, and no `sorry` anywhere.
+
+| theorem | what it says |
+|---|---|
+| `Basic.cps_iff` | sufficiency: the greedy loop succeeds iff some number of iterations lands where the continuation accepts |
+| `Basic.positions_are_progression` | the reachable positions are `start, start+w, start+2w, …` |
+| `Necessity.backoffs_misses` / `cps_finds` | on an ambiguous body the chain misses and CPS finds |
+| `Necessity.fuel_cannot_help` | more fuel cannot repair the chain |
+| `Necessity.backoffs_incomplete` | necessity, as a machine-checked counterexample |
+
+The model is about *positions*: a body is a function of fixed width `w`, which is the
+theorem's hypothesis (unambiguity is the fact that it is a function). Characters,
+frames, allocation and the instruction set are outside it — that is what the five
+suites check, against `java.util.regex` where an oracle exists. Theorem 2 is not
+formalised: it quantifies over *any* complete mechanism and needs a cost model of
+matching, which the document itself presents as an argument rather than a proof.
+
+The two halves fail in different ways. A model-checked proof cannot see an engine that
+mis-parses `\Q…\E?`; a differential suite cannot see a theorem that is true of the
+model and false of the engine. `formal/README.md` states the boundary explicitly.
