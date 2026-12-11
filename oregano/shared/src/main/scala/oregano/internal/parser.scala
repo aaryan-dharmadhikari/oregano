@@ -26,7 +26,11 @@ private object parsers {
     // technically, they can be empty on either side of this... we need an Epsilon
     private lazy val expr: Parsley[Regex] = chain.right1(term)(Alt from '|')
     private lazy val term = Cat(some(chain.postfix(atom)(postfixOps)))
-    private lazy val atom = nonCapture | capture | lit | (Dot from '.') | predefinedEsc | cls
+    private lazy val atom = nonCapture | capture | lit | (Dot from '.') | anchor | predefinedEsc | cls
+    // zero-width anchors: `^` and `$` are in `keyChars`, so they can never be read as literals.
+    // java's default (non-MULTILINE) meaning of these is LineStart/LineEnd; the `\b`-family
+    // escapes are handled with the other predefined escapes, below.
+    private lazy val anchor = (LineStart from '^') | (LineEnd from '$')
     private lazy val nonCapture = atomic(string("(?:")) ~> expr <~ ')' map NonCapture.apply
     private lazy val capture = '(' ~> expr <~ ')' map Capture.apply
     private lazy val lit = Lit(noneOf(keyChars).map(_.toInt) | charEsc)
@@ -109,6 +113,15 @@ private object parsers {
     lazy val postfixOps = '*' #> Rep0.apply <|> '+' #> Rep1.apply <|> '?' #> Opt.apply <|> countedRep
     lazy val predefinedEsc: Parsley[Regex] = atomic('\\' ~> predefined)
     lazy val predefined = choice(
+        // zero-width assertions (java: `\b`/`\B` are Bound, `\A` is Begin, `\z` is End, `\Z` is
+        // the same node as a non-MULTILINE `$`). These are the only escapes handled here that
+        // are not character classes; inside a class `\b`-style escapes remain unsupported, as
+        // before (classes only use `charEsc`).
+        (WordBoundary from 'b'),
+        (NonWordBoundary from 'B'),
+        (InputStart from 'A'),
+        (InputEnd from 'z'),
+        (InputEndSansFinal from 'Z'),
         'd' as Class(Diet.fromRange(Range('0'.toInt, '9'.toInt))),
         'D' as Class(Regex.AllSet -- Diet.fromRange(Range('0'.toInt, '9'.toInt))),
         'w' as {

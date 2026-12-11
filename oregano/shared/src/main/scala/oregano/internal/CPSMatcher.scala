@@ -91,6 +91,13 @@ private object CPSMatcher {
                 }
             case _ => compile(sub, input, noCaps, pos, cont, None)
         }
+
+        // NOTE: staged empty-width assertions are not implemented: only the runtime path tests
+        // them (see `EmptyWidth` in BacktrackVM.scala). `BacktrackingProgMatcher`, which is what
+        // the macro emits, still ignores `EMPTY_WIDTH` too.
+        case Pattern.Emp(_) => quotes.reflect.report.errorAndAbort(
+            "zero-width assertions (^ $ \\b \\B \\A \\z \\Z) are not supported by the staged CPS matcher: they are runtime-only"
+        )
     }
 
     def genMatcherPattern(pattern: Pattern)(using Quotes): Expr[CharSequence => Boolean] = '{ (input: CharSequence) =>
@@ -117,10 +124,10 @@ private object CPSMatcher {
     }
 
     // FIXME: this seems to be only used with tests, can the tests just use the staging? perhaps runtime staging?
-    private def makeMatcher(pattern: Pattern, numGroups: Int)(input: CharSequence, anchorEnd: Boolean): Option[Array[Int]] = {
+    private def makeMatcher(pattern: Pattern, numGroups: Int)(input: CharSequence, startPos: Int, anchorEnd: Boolean): Option[Array[Int]] = {
         val inputLen = input.length
         val groups: Array[Int] = Array.fill(numGroups * 2)(-1)
-        groups(0) = 0
+        groups(0) = startPos
 
         val endCont: (Int, Array[Int]) => Int =
             if anchorEnd then (i, _) => if i == inputLen then i else -1
@@ -129,6 +136,7 @@ private object CPSMatcher {
         def compile(p: Pattern)(cont: (Int, Array[Int]) => Int): (Int, Array[Int]) => Int = p match {
             case Pattern.Lit(c)      => (pos, groups) => if pos < inputLen && input.charAt(pos) == c.toChar then cont(pos + 1, groups) else -1
             case Pattern.Class(diet) => (pos, groups) => if pos < inputLen && diet.contains(input.charAt(pos).toInt) then cont(pos + 1, groups) else -1
+            case Pattern.Emp(code)   => (pos, groups) => if EmptyWidth.test(code, input, pos) then cont(pos, groups) else -1
             case Pattern.Cat(ps)     => ps.foldRight(cont)((sub, acc) => compile(sub)(acc))
             case Pattern.Alt(l, r) =>
                 val left = compile(l)(cont)
@@ -181,7 +189,7 @@ private object CPSMatcher {
         }
 
         val entryFn = compile(pattern)(endCont)
-        val matched = entryFn(0, groups)
+        val matched = entryFn(startPos, groups)
         if (matched >= 0) {
             groups(1) = matched
             Some(groups)
@@ -189,7 +197,17 @@ private object CPSMatcher {
         else None
     }
 
-    def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = makeMatcher(pattern, numGroups)(input, anchorEnd = true)
-    def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, anchorEnd = true).isDefined
-    def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, anchorEnd = false).isDefined
+    def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true)
+    def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true).isDefined
+
+    /** `Matcher.find()`: the leftmost match anywhere, i.e. try every start position in turn. */
+    def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = {
+        val len = input.length
+        var start = 0
+        while (start <= len) {
+            if (makeMatcher(pattern, numGroups)(input, start, anchorEnd = false).isDefined) return true
+            start += 1
+        }
+        false
+    }
 }
