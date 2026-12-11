@@ -21,13 +21,21 @@ object Regex {
     // Fallback method for runtime regexes
     def runtime(s: String): Regex[List[String]] = new Regex[List[String]] {
         private val compiled = s.r
-        //private val patternResult = internal.Pattern.compile(s)
-        //private val pattern = patternResult.pattern
-        //private val numGroups = patternResult.groupCount
-        //private val prog = internal.ProgramCompiler.compileRegexp(pattern, numGroups)
-        //private val re2Machine = internal.RE2Machine(prog)
+        // `matchesWithCaps` is answered by Oregano's own engine, not by `scala.util.matching`:
+        // the result has to be in the slot layout the rest of the API (and `internal.Match`)
+        // expects, i.e. `[start_0, end_0, start_1, end_1, …]` with group 0 the whole match and
+        // `-1` for an unmatched group, which is exactly what `CPSMatcher.matchesWithCaps`
+        // produces (see docs/capture-semantics.md). Compilation is lazy so that building a
+        // runtime regex from syntax Oregano's parser does not support still succeeds — only
+        // asking for the captures fails.
+        private lazy val capsMatcher: CharSequence => Option[Array[Int]] = {
+            val patternResult = internal.Pattern.compile(s)
+            val pattern = patternResult.pattern
+            val numGroups = patternResult.groupCount
+            (input: CharSequence) => internal.CPSMatcher.matchesWithCaps(pattern, numGroups, input)
+        }
         def matches(input: CharSequence): Boolean = compiled.matches(input)
-        def matchesWithCaps(input: CharSequence): Option[Array[Int]] = ???
+        def matchesWithCaps(input: CharSequence): Option[Array[Int]] = capsMatcher(input)
         //def matchesLinear(input: CharSequence): Boolean = re2Machine.matches(input)
         def findPrefixOf(source: CharSequence): Option[String] = compiled.findPrefixOf(source)
         def findFirstIn(source: CharSequence): Option[String] = compiled.findFirstIn(source)
