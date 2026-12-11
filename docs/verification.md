@@ -71,10 +71,12 @@ containing a zero-width assertion, which it cannot lower and refuses loudly
 than by syntax: an earlier version of this document narrowed the claim to
 alternation-free patterns, which was false (`b*(([b][a]))*` on `"ba"`) and withdrawn.
 The engine had a queue-cut defect — §1.1 — which is now fixed and held by a green
-check over 891 generated cases.
+check over the generated domain (§1.1: 891 cases in the recorded run; the exact split
+depends on how many draws contain an assertion, so the test prints it rather than
+asserting it).
 
-**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — thirteen tests, of
-which nine are green and four are `pendingUntilFixed`:
+**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`) — thirteen tests, all
+green:
 
 1. **Green.** 1,000 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
    java. Engines that *throw* are reported as a distinct outcome
@@ -490,9 +492,10 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (16 tests, 0 failures, 4 pending). "pending" =
-`pendingUntilFixed`, i.e. the check currently
-fails and is expected to (it becomes a failure the moment it stops failing).
+take ~5–7 s of test time (twenty-three tests in the five suites, 0 failures, 0 pending
+as of `bf2163b`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
+this document lets a `VIOLATED` row become a `pass`.
 
 | # | invariant | suite | cases | result |
 |---|---|---|---:|---|
@@ -540,21 +543,14 @@ standing alone. Five of the six are `Consumes` on every loop; `(a*)*b`'s *outer*
 the runtime empty-iteration guard and is a measurement, not a corollary. The table is
 pinned per pattern, so a change in either the lowering or the analysis shows up here.
 
-**These numbers are not reproducible on demand, and the table above should not be
-quoted as a speed.** The build box runs one `taskset -c 0` job at a time but other
-processes share that core, so a second recorded run of the same suite produced
-`(a*)*b` 501.9 / 997.2 / 4971.1 µs and `(a+)+b` 3373.9 / 1324.9 / 5597.2 µs — the
-`n = 1000` figure *larger* than `n = 2000` for the latter, i.e. dominated by
-scheduling noise rather than by the engine. Both runs pass the bound (`t(4000) ≤
-8·t(2000)` held with room: 4.99× in the noisy run versus 1.9–2.1× in the quiet
-one) and the 2 s ceiling. A third run, taken while five agents shared the core,
-showed the same two shapes — ~2× per doubling up to 2000 and 4.4–6.4× from 2000 to
-4000 — i.e. the ratio drifts toward the bound as contention rises without ever
-exceeding it. So a red run on a heavily loaded box is more likely than a red run
-in isolation; the response is to re-run on an idle box, never to raise the bound.
-The invariant that holds is the *bound*, not any
-particular microsecond count; if these ever become a quoted performance claim they
-must be re-measured with the JMH harness under `benchmark/`, not with ScalaTest.
+**The visit counts are a recorded run, not an assertion.** The suite asserts the 8×
+doubling bound, which is a property; the exact numbers above vary with `prog.numInst`
+and would move if the lowering changed, so they are evidence about this commit rather
+than a claim the test enforces. The timings printed alongside them are not asserted at
+all — this box produced 63/740/196 µs and 3,106/3,961/3,606/1,607 µs for the same
+pattern across runs, non-monotonic in `n`, which is why invariant 4 was rebuilt around
+work instead of time (§4). If a wall-clock claim is ever needed, it belongs in the JMH
+harness under `benchmark/`, not in ScalaTest.
 
 ### 6.1 Beyond the five suites
 
@@ -615,8 +611,8 @@ this verification effort:
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
   absent from the front end.
 - **Thread-safety / concurrency.** See invariant 3.
-- **Performance in general.** Only invariant 4 makes a performance claim, and
-  only for the linear engine on four patterns.
+- **Performance in general.** Only invariant 4 makes a performance claim, and only for
+  the linear engine's *work* on six patterns — not for time, allocation or throughput.
 - **Memory/stack bounds.** `EngineStackRobustnessTests` covers the CPS stack
   limit separately; the allocation claims in `docs/backoffs-completeness.md` are
   JMH/GC-profiler measurements, not assertions in this suite.

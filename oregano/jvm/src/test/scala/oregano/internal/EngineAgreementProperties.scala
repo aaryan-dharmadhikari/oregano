@@ -27,16 +27,14 @@ import scala.util.{Failure, Success, Try}
   * convention are the same in all three. JVM-only because `java.util.regex` is
   * the oracle.
   *
-  * **This suite records a real defect in `RE2Machine`.** The linear engine drops
-  * every lower-priority thread as soon as *any* thread reaches `MATCH` — even when
-  * that is before end-of-input and therefore not an accepted (anchored) match.
-  * `RE2Machine("a|ab")("ab")` is `false` where `java`/`BacktrackVM`/`CPSMatcher` all
-  * say `true`: the left alternative matches the proper prefix "a", the engine cuts
-  * the queue there, and the right alternative (which would match the whole input)
-  * is discarded. The two checks that describe this are `pendingUntilFixed` so they
-  * stay executable and keep the build green while the bug is unfixed; they start
-  * *failing*, prompting their own removal, as soon as `RE2Machine` is corrected.
-  * See `docs/verification.md` §1 and §6.
+  * **This suite found a real defect in `RE2Machine`, and now holds its fix.** The
+  * linear engine used to drop every lower-priority thread as soon as *any* thread
+  * reached `MATCH`, mid-input positions included, because the accepted-match guard in
+  * `RE2Machine.step` was unbraced: `RE2Machine("a|ab")("ab")` was `false` where
+  * `java`/`BacktrackVM`/`CPSMatcher` said `true`. The guard is braced now, the two
+  * former counterexamples are ordinary green checks, and the generated-domain
+  * agreement check is no longer `pendingUntilFixed`. Nothing in this suite is
+  * `pendingUntilFixed` any more. See `docs/verification.md` §1.1.
   */
 class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
 
@@ -165,11 +163,15 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
         BacktrackVM.matches(InvariantGenerators.compileProg(re).get._2, in) shouldBe jre
         val pr = Pattern.compile(re)
         CPSMatcher.matches(pr.pattern, pr.groupCount, in) shouldBe jre
-        if (!re.contains("|")) {
-          val _ = assert(
-            RE2Machine(InvariantGenerators.compileProg(re).get._2).matches(in) == jre,
-            "RE2Machine disagreed with java on an alternation-free pattern"
-          )
+        val re2 = Try(RE2Machine(InvariantGenerators.compileProg(re).get._2).matches(in))
+        // `Left` is only expected for programs with a zero-width assertion, which the
+        // engine cannot lower (`bad inst: EMPTY_WIDTH`); anything else must agree.
+        re2 match {
+          case scala.util.Success(v) => withClue(s"RE2Machine on '$re': ") { v shouldBe jre }
+          case scala.util.Failure(e) =>
+            withClue(s"RE2Machine threw on '$re': ${e.getMessage}\n") {
+              e.getMessage should include("EMPTY_WIDTH")
+            }
         }
       }
     }
@@ -423,20 +425,17 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
   private def parsedGroupCount(re: String): Int =
     Try(java.util.regex.Pattern.compile(re).matcher("").groupCount() + 1).getOrElse(1)
 
-  // ── the linear engine: only fixed corpora, no generated-domain claim ──
+  // ── the linear engine ──
 
-  // There is deliberately no generated "RE2Machine agrees with java" property here.
-  // An earlier version restricted it to alternation-free patterns, on the strength of
-  // a 361-case sample with no mismatch; that restriction is false. The defect is not
-  // about `|`: it fires whenever a MATCH thread sits ahead of a still-live thread in
-  // the priority order at a mid-input position, which nested loops reach without any
-  // alternation. Counterexample: `b*(([b][a]))*` on "ba" — the `b*` exit chain places
-  // MATCH before the thread that consumes "a", so the cut discards the only thread
-  // that could finish the match. The linear engine therefore has no green
-  // agreement claim; what it has is the fixed long-input corpus below, the fixed
-  // hand-written corpora in RuntimeLinearMatcherTests, and the pending checks.
+  // A generated "RE2Machine agrees with java" property exists twice over: here, on the
+  // long fixed inputs above, and at the end of the suite on the generated domain with
+  // the zero-width-assertion programs skipped by name. It was withdrawn for a while:
+  // an earlier attempt restricted it to alternation-free patterns on the strength of a
+  // 361-case sample, and `b*(([b][a]))*` on "ba" falsified that restriction — the cut
+  // was about queue order, not about `|`. The engine's guard is braced now, so the
+  // claim is back, un-narrowed.
 
-  // ── the known violation, kept executable ──
+  // ── the two former counterexamples ──
 
   it should "run the two former queue-cut counterexamples correctly" in {
     // These are the cases that falsified the engine before the queue-cut fix: in both,
