@@ -133,32 +133,34 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     succeed
   }
 
-  // ── the linear engine, on the sub-domain where it is verified ──
+  // ── the linear engine: only fixed corpora, no generated-domain claim ──
 
-  it should "agree with java.util.regex in RE2Machine on alternation-free patterns" in {
-    // Over the generator, the alternation-free subset is where the linear engine is
-    // correct. When this defect was characterised, 0 of 361 sampled alternation-free
-    // cases mismatched, while 3 of 139 sampled cases containing `|` did.
-    forAll(InvariantGenerators.genRegexAltFree, InvariantGenerators.genInput) { (re, in) =>
-      observe(re, in).foreach { (_, _, re2, jre) =>
-        withClue(s"regex='$re' input='$in' java=$jre re2=$re2\n") {
-          re2 shouldBe Right(jre)
-        }
-      }
-    }
-    succeed
-  }
+  // There is deliberately no generated "RE2Machine agrees with java" property here.
+  // An earlier version restricted it to alternation-free patterns, on the strength of
+  // a 361-case sample with no mismatch; that restriction is false. The defect is not
+  // about `|`: it fires whenever a MATCH thread sits ahead of a still-live thread in
+  // the priority order at a mid-input position, which nested loops reach without any
+  // alternation. Counterexample: `b*(([b][a]))*` on "ba" — the `b*` exit chain places
+  // MATCH before the thread that consumes "a", so the cut discards the only thread
+  // that could finish the match. The linear engine therefore has no green
+  // agreement claim; what it has is the fixed long-input corpus below, the fixed
+  // hand-written corpora in RuntimeLinearMatcherTests, and the pending checks.
 
   // ── the known violation, kept executable ──
 
-  it should "reproduce the known RE2Machine prefix-alternation defect (minimal counterexample)" in {
+  it should "reproduce the known RE2Machine queue-cut defect (two minimal counterexamples)" in {
     pendingUntilFixed {
-      // The left alternative matches the proper prefix "a"; when it reaches MATCH at
-      // position 1 (before end-of-input) the engine cuts the queue, discarding the
-      // right alternative, which would have matched the whole input.
+      // (1) alternation: the left alternative matches the proper prefix "a"; when it
+      // reaches MATCH at position 1 (before end-of-input) the engine cuts the queue,
+      // discarding the right alternative, which would have matched the whole input.
       val _ = assert(
         RE2Machine(InvariantGenerators.compileProg("a|ab").get._2).matches("ab"),
         "RE2Machine dropped the right alternative of a|ab on \"ab\""
+      )
+      // (2) no alternation at all: the same cut, reached through nested loops.
+      val _ = assert(
+        RE2Machine(InvariantGenerators.compileProg("b*(([b][a]))*").get._2).matches("ba"),
+        "RE2Machine dropped the thread that consumes \"a\" in b*(([b][a]))* on \"ba\""
       )
     }
   }

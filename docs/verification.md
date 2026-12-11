@@ -62,19 +62,17 @@ BacktrackVM.matches(prog, s)
   == java.util.regex.Pattern.matches(re, s)          for every (re, s)
 ```
 
-and the linear engine agrees with them on the sub-domain free of the defect in
-§1.1:
+There is **no** stated sub-domain on which `RE2Machine` agrees. An earlier version
+of this document narrowed the claim to alternation-free patterns
+(`RE2Machine(prog).matches(s) == java.util.regex.Pattern.matches(re, s)` when `re`
+contains no `|`); that narrowing is false and has been withdrawn — see §1.1. The
+full four-engine statement is **violated** by `RE2Machine` and is kept as an
+executable `pendingUntilFixed` check rather than deleted, so it turns red the moment
+anyone "fixes" the suite without fixing the engine, and turns green (as a reminder
+to un-pend it) once the engine is fixed.
 
-```
-RE2Machine(prog).matches(s) == java.util.regex.Pattern.matches(re, s)   (no `|` in re)
-```
-
-The full four-engine statement — including `|` — is **violated** by `RE2Machine`;
-see §1.1. It is kept as an executable `pendingUntilFixed` check rather than
-deleted, so it turns red the moment anyone "fixes" the suite without fixing the
-engine, and turns red again (as a reminder to un-pend it) once the engine is fixed.
-
-**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`), five checks:
+**Check.** `EngineAgreementProperties` (`oregano/jvm/src/test`), two green checks
+and two pending:
 
 1. **Green.** 300 generated `(re, s)` cases: `BacktrackVM` and `CPSMatcher` versus
    java. Engines that *throw* are reported as a distinct outcome
@@ -86,7 +84,8 @@ engine, and turns red again (as a reminder to un-pend it) once the engine is fix
    over fixed-width and one-level loops, where the search stays polynomial. These are
    the only cases long enough to exercise the Backoffs `(width, count)` arithmetic over
    dozens of iterations and the exit continuation at every prefix of the run.
-   `RE2Machine` joins on the alternation-free cases. A *generated* wide-input ladder was
+   `RE2Machine` also runs on these cases, but as a smoke check on inputs whose
+   `MATCH` is only reachable at EOF — not as an agreement claim (§1.1). A *generated* wide-input ladder was
    tried first and removed: random patterns such as `((a*)*)*b` make the backtracking
    engines — and `java.util.regex` itself — exponential, so it hung for over twelve
    minutes of CPU. Measured on this box, `BacktrackVM` on `((a*)*)*b` costs 10 ms at
@@ -94,13 +93,19 @@ engine, and turns red again (as a reminder to un-pend it) once the engine is fix
    character, so a 16-character draw is already seconds and one more nesting level is
    minutes. Deep-iteration coverage instead comes from invariant 5, which
    enumerates every string up to length 8 for its 14 families.
-3. **Green.** `RE2Machine` versus java over 300 generated alternation-free cases —
-   the linear engine's verified sub-domain, and an explicit statement that the
-   defect is *specific* to the discarded-alternative mechanism rather than a
-   general unsoundness of the simulation.
-4. **`pendingUntilFixed`.** The minimal counterexample `a|ab` on `"ab"`.
-5. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
+3. **`pendingUntilFixed`.** Two minimal counterexamples: `a|ab` on `"ab"` (the
+   alternation shape) and `b*(([b][a]))*` on `"ba"` (no alternation at all).
+4. **`pendingUntilFixed`.** `RE2Machine` versus java over the whole generated
    domain, including `|`.
+
+There is deliberately no green "RE2Machine agrees" property in this suite. One
+existed — restricted to alternation-free patterns — and it went red with
+`b*(([b][a]))*` on `"ba"`, which is why §1b has been withdrawn rather than
+narrowed. Removing a check is normally the wrong move under this project's rules;
+here the check asserted something false, and keeping it green would have required
+excluding exactly the cases that matter. The violation stays executable in checks 3
+and 4, so the defect cannot be closed by deleting the test: fixing the engine turns
+them green, and they must then be un-pended to become enforcement.
 
 Why this is not a tautology: the three engines share only the Prog IR (and
 `CPSMatcher` does not even share that — it walks `Pattern` directly). They use
@@ -146,33 +151,52 @@ For `a|ab` on `"ab"`: the left alternative reaches `MATCH` at position 1, the cu
 fires, and the right alternative (still at `RUNE1 'b'`) is dropped, so the input
 is never fully consumed and `matchcap(1)` stays `-1`.
 
-**The guard in the source does not actually cover the cut.** The four statements
-after `if (anchorEnd && rune == -1 || !anchorEnd) then` are indented at the *same*
-column as the `if` (24 spaces, `RE2Machine.scala:174-178`), so the `then` body is
-the run of statements up to `matchedHere = true` and `free(runq, j + 1)` falls
-outside it, executing on every `MATCH` thread. This is observable, not inferred:
-at a mid-input `MATCH` the queue is emptied while `matchcap(1)` stays `-1` (cut
-fired, match not recorded), and at EOF `matchcap` *is* written (the recording part
-of the body ran). Any fix must therefore brace the guard around all four
-statements — adding a `rune == -1` condition to the existing `if` alone changes
-nothing.
+**The guard in the source does not cover the cut.** In `RE2Machine.step`
+(`RE2Machine.scala:175-179`) the `if (anchorEnd && rune == -1 || !anchorEnd) then`
+and the four statements after it all sit at column 24. In Scala 3 that makes the
+`then` body exactly the *first* of them (`t.cap(1) = pos`) — verified on Scala
+3.7.4 with the three-line reduction `if false then / x = 1 / x = 2 / x = 3`, where
+only `2` and `3` execute — so `Array.copy(t.cap, 0, matchcap, 0, ncap)`,
+`matchedHere = true` and `free(runq, j + 1)` are **outside** the guard and run on
+every `MATCH` thread. That predicts exactly what is observed at a mid-input
+`MATCH`: the queue is emptied (cut fires, so a lower-priority thread that could
+still reach EOF is discarded) and `matchcap(1)` is left at `-1`, because the
+`Array.copy` happens but the slot it copies was never written — the thread's cap
+still holds the `-1` it was created with. At EOF the `if` fires first, so
+`matchcap` *is* written. Any fix must brace the guard around the `matchcap` write
+**and** the cut; adding a `rune == -1` condition to the existing `if` alone changes
+nothing, because the cut — not the recording — is what loses the match.
 The same shape appears with
 `[c]|[abc]*` on `"ca"` and `a[b]|abc` on `"abc"`.
 
-Observed distribution over the generator (500 sampled cases): 3 of 139 cases
-containing `|` mismatched, 0 of 361 alternation-free cases did — all three were
-false negatives (`re2=false`, `java=true`); no false positives were observed. So
-in this domain the defect needs an alternation whose left branch can complete the
-whole pattern on a *proper prefix* of an input the right branch matches fully.
+**The `|` is not the trigger.** A 500-case sample initially suggested otherwise: 3
+of 139 cases containing `|` mismatched and 0 of 361 alternation-free cases did, and
+the structural argument seemed to confirm it — a greedy loop appends its exit after
+its body, so `MATCH` should sit last in the queue and the cut should find nothing
+behind it. That argument is wrong. The suite's alternation-free property later
+produced `b*(([b][a]))*` on `"ba"`: java `true`, `RE2Machine` `false`. Trace: at
+position 0 the `b*` body thread is appended first, then `b*`'s *exit* expands the
+outer `(([b][a]))*`, whose body `[b]` and whose exit chain follow — so `MATCH` lands
+at queue index 2 — while the thread that consumes `"a"` (the `[a]` half of the group
+body, reached by the loop's second rune) is appended at index 3. At position 1 the
+`MATCH` at index 2 is cut together with everything behind it, including the only
+thread that can reach the end of the input. An outer loop's exit chain is expanded
+while inner-loop body threads are still being appended, which is enough to put
+`MATCH` ahead of a live thread without any alternation.
 
-The precise trigger is structural rather than syntactic: the cut fires when a
-`MATCH` thread is popped at a non-final position while live lower-priority threads
-remain behind it in the same queue. An alternation is the only construct in the
-current grammar that can place the pattern's `MATCH` *ahead of* a still-runnable
-thread — every other construct expands `MATCH` last, because a greedy loop appends
-its exit after its body. That argument, plus the measured distribution above, is
-what makes the alternation-free sub-domain in §1b a defensible boundary; it is
-still a boundary, not a proof, since a shape outside the generator could break it.
+So the trigger is structural, as stated below, but it is not confined to any
+syntactic class: the four known counterexamples are `a|ab` on `"ab"`,
+`[c]|[abc]*` on `"ca"`, `a[b]|abc` on `"abc"` (alternation) and `b*(([b][a]))*` on
+`"ba"` (nested loops). All are false negatives (`re2=false`, `java=true`); no false
+positive has been observed.
+
+The precise trigger is the queue cut itself: a `MATCH` thread popped at a non-final
+position while live lower-priority threads remain behind it in the same queue. Since
+at least two unrelated constructs reach that ordering, there is no syntactic
+sub-domain to carve out for an agreement claim, and §1b is withdrawn rather than
+narrowed (§1). The sample that showed 0 of 361 was too weak: it sampled 300 cases
+per run against a generator whose nested-loop shapes appear only a few times per
+thousand draws.
 
 **Scope and status.** `RE2Machine` is only used by the benchmarks and the
 `RuntimeLinearMatcherTests_*` suite (fixed patterns whose `MATCH` is reachable
@@ -182,7 +206,7 @@ fixed. The fix is local: in `RE2Machine.step`, gate the queue cut (and the
 `matchcap` write) on the accepted-match condition `rune == -1` rather than on
 reaching `MATCH`. It is **not** applied here: this unit is tests and documentation
 only. The two `pendingUntilFixed` checks in `EngineAgreementProperties` carry the
-counterexample; removing the `pendingUntilFixed` call once the engine is fixed
+counterexamples; removing the `pendingUntilFixed` call once the engine is fixed
 turns them into enforcement.
 
 ## 2. Capture-span sanity
@@ -299,6 +323,13 @@ the microseconds are not. The patterns are all "ambiguous nested quantifier"
 shapes; no claim is made about linearity for pathological *programs* (huge
 `prog.numInst`), huge alphabets or non-ASCII input.
 
+One interaction with §1.1 is worth ruling out explicitly: the queue-cut defect
+cannot shorten the runs being timed. `matchcap(1)` can only be written where
+`MATCH` is reached, and every one of the four patterns requires a `b` or a `c`
+before `MATCH`; the inputs are all `"a" * n`, so no thread ever reaches `MATCH`
+and the simulation necessarily sweeps every position. The measurement is therefore
+of the full linear scan, not of an early bail-out caused by the defect.
+
 ## 5. Backoffs completeness (Theorem 1)
 
 **Statement.** Let `bodyNeedsRecursivePath` route a `LOOP` to the allocation-free
@@ -363,19 +394,24 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~6–8 s of test time (12 tests, 0 failures, 2 pending). "pending" =
+take ~4–8 s of test time (11 tests, 0 failures, 2 pending). "pending" =
 `pendingUntilFixed`, i.e. the check currently
 fails and is expected to (it becomes a failure the moment it stops failing).
 
 | # | invariant | suite | cases | result |
 |---|---|---|---:|---|
 | 1a | `BacktrackVM` = `CPSMatcher` = java on full match | `EngineAgreementProperties` | 300 + 8 long | **pass** |
-| 1b | `RE2Machine` = java, alternation-free patterns | `EngineAgreementProperties` | 300 (+ long subset) | **pass** |
-| 1c | `RE2Machine` = java, full domain incl. `\|` | `EngineAgreementProperties` | 300 + minimal case | **VIOLATED** (§1.1); 2 pending checks |
+| 1b | `RE2Machine` vs java, full generated domain | `EngineAgreementProperties` | 300 | **VIOLATED** (§1.1); pending check |
+| 1c | `RE2Machine` counterexamples pinned individually | `EngineAgreementProperties` | 2 minimal cases | **VIOLATED** (§1.1); pending check |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 300 × 2 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear scaling, `t(2n) ≤ 8·t(n)`, ≤ 2 s | `LinearScalingProperties` | 4 patterns × 3 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 10,969 × 2 sweeps | **pass** |
+
+`RE2Machine` appears in the suites that pass only where it cannot reach the defect:
+the 8 long cases and the `RuntimeLinearMatcherTests_*` corpora put `MATCH` at EOF,
+and determinism (§3) compares the engine against *itself*, which a deterministic bug
+cannot break. It has no agreement result of its own.
 
 Invariant 4, measured (median of 3 after warm-up, µs per match; ratios ≈ 2 per
 doubling, against a bound of 8):
@@ -414,8 +450,11 @@ Beyond the per-invariant exclusions above, the following are **not** claims of
 this verification effort:
 
 - **Correctness of `RE2Machine`.** It is *known* to be unsound for anchored full
-  match when a left alternative completes the pattern on a proper prefix (§1.1);
-  the alternation-free result in §1b is the only agreement claim made for it.
+  match whenever a `MATCH` thread is reached before the end of input with live
+  threads behind it in the queue (§1.1; four counterexamples, with and without
+  alternation);
+  the fixed-corpus smoke result in §1 check 2 is the only agreement evidence for it,
+  and it covers inputs whose `MATCH` is reachable only at EOF.
 - **Full-stack equivalence.** Only the runtime engines plus a fixed corpus for
   the staged Prog matcher are covered. The staged *linear* engine is not wired
   into `Regex` at all (the staging block in `macro.scala` is commented out), so
