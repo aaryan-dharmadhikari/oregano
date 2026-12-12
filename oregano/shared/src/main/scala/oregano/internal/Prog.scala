@@ -11,8 +11,9 @@ final case class Prog(insts: IArray[Inst], start: Int, numCap: Int,
                       prefilter: Prefilter = Prefilter.none) {
     def getInst(pc: Int): Inst = insts(pc)
 
-    /** True when the program contains a zero-width assertion. `RE2Machine` cannot lower
-      * those, which is why the budgeted fallback has to check this before handing over.
+    /** True when the program contains a zero-width assertion (`^ $ \b \B \A \z \Z`).
+      * `RE2Machine` evaluates these in its epsilon closure; callers use the flag where the
+      * backtracker's own assertion path is still relevant.
       */
     private[internal] lazy val hasEmptyWidth: Boolean = {
         var i   = 0

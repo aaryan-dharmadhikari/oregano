@@ -1,8 +1,8 @@
 # Branch summary: `staging/integration`
 
 Merging nine unit branches (`u1`–`u9`), the verification work behind `docs/verification.md`,
-and the performance/robustness pass that followed. State at the time of writing: **343 tests on the
-JVM, 0 failed, 0 pending**; **136 green on Scala.js**; Native compiles and tests in CI; `formal/`
+and the performance/robustness pass that followed. State at the time of writing: **345 tests on the
+JVM, 0 failed, 0 pending**; **138 green on Scala.js**; Native compiles and tests in CI; `formal/`
 builds with no `sorry`; CI green on all five legs (JVM 11/17/21, JS, Native) under `-Werror`.
 
 ## Verification: the invariant suites
@@ -142,8 +142,8 @@ above.
 
 ```bash
 # JDK 21 and sbt on PATH, -Xmx1200m for the test JVM
-CI=true sbt oregano/test       # 343 tests; CI=true is what turns on -Werror
-CI=true sbt oreganoJS/test     # 136 tests; the java-oracle suites are JVM-only by design
+CI=true sbt oregano/test       # 345 tests; CI=true is what turns on -Werror
+CI=true sbt oreganoJS/test     # 138 tests; the java-oracle suites are JVM-only by design
 CI=true sbt "oreganoNative/Test/compile"   # no clang locally; CI runs the suite
 sbt "benchmark/runMain oregano.bench.PathologyBench"    # the pathology report
 sbt "benchmark/runMain oregano.internal.FindPathologyBench"

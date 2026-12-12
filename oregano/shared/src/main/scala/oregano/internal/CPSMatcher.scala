@@ -347,7 +347,9 @@ private[oregano] object CPSMatcher {
     }
 
     /** Run the CPS matcher under a step budget; hand over to the linear engine when it is
-      * exhausted, unless the pattern has a zero-width assertion that engine cannot lower.
+      * exhausted. Zero-width assertions stay on the CPS path here: the unanchored
+      * `linearMatch` below truncates the input, which would change `^`/`\b` context, so the
+      * Pike VM's new assertion support is used through `BacktrackVM` instead.
       */
     private def budgeted(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
         // the necessary condition first: without it, a rejected input still costs the full

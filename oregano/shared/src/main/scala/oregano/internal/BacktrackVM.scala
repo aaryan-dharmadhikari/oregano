@@ -56,9 +56,9 @@ object BacktrackVM {
       * pathology bench argues for: `(a?){12}b` on an input containing the required literal
       * grows 247x per two characters here and 1.0x there (`docs/pathology-report.md`).
       *
-      * The fallback is skipped when the program contains a zero-width assertion, because
-      * `RE2Machine` cannot lower one -- in that case the search simply runs to completion
-      * as it always did.
+      * Zero-width assertions are lowered by `RE2Machine` too, so the fallback is available
+      * for those programs; only a genuinely unsupported instruction would run the
+      * backtracker to completion.
       */
     def matches(prog: Prog, input: CharSequence): Boolean = {
         if (!prog.prefilter.mayFullMatch(input)) return false
@@ -66,8 +66,10 @@ object BacktrackVM {
         try run(prog, loopId, numLoops, input, 0, anchorEnd = true, budgetFor(prog, input.length))
         catch {
             case _: BudgetExceeded =>
-                if (prog.hasEmptyWidth) run(prog, loopId, numLoops, input, 0, anchorEnd = true, -1L)
-                else RE2Machine(prog).matches(input)
+                if (prog.hasEmptyWidth) {
+                    try RE2Machine(prog).matches(input)
+                    catch { case _: Throwable => run(prog, loopId, numLoops, input, 0, anchorEnd = true, -1L) }
+                } else RE2Machine(prog).matches(input)
         }
     }
 
@@ -77,17 +79,16 @@ object BacktrackVM {
       * linear pass with the start thread seeded at every position, whereas the backtracker
       * restarts at each position and can spend its whole budget at each one. Measured on
       * `(?:a+)+b` with the literal present: 13-31 ms through the per-position loop, and the
-      * loop is only faster for the programs the VM cannot lower at all.
+      * loop is only faster for the programs the VM cannot lower at all (or when an
+      * assertion is outside the Pike VM's implemented set).
       */
     def find(prog: Prog, input: CharSequence): Boolean = {
         if (!prog.prefilter.mayContainMatch(input)) return false
-        // The Pike VM cannot lower a zero-width assertion, and it does not always *throw* on one:
-        // for `((?:[bc]*)+)+\u0000{2}|\Z` on "cccb" it returned `false` -- a wrong answer, not an
-        // exception -- so catching `Throwable` was not enough and `find` reported no match where
-        // java matches empty at the end of the input. Ask the program instead of the exception.
-        if (!prog.hasEmptyWidth)
-            try return RE2Machine(prog).find(input)
-            catch { case _: Throwable => () }
+        // The Pike VM evaluates zero-width assertions in its epsilon closure, so try it first;
+        // anything it genuinely cannot lower throws and is retried by the per-position backtracker
+        // below. Keep the catch: a silently wrong "cannot lower" would change a verdict.
+        try return RE2Machine(prog).find(input)
+        catch { case _: Throwable => () }
         val (loopId, numLoops) = prog.loopTable
         val len = input.length
 
@@ -107,9 +108,10 @@ object BacktrackVM {
                         // `((?:[bc]*)+)+\u0000{2}|\Z` over "cccb" position 0 exhausts the budget, the
                         // `\Z` branch only matches at 4, and the early `return` reported no match
                         // where java matches empty at the end of the input.
-                        if (prog.hasEmptyWidth)
-                            run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L)
-                        else return linearFrom(start)
+                        if (prog.hasEmptyWidth) {
+                            try return linearFrom(start)
+                            catch { case _: Throwable => run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L) }
+                        } else return linearFrom(start)
                 }
             if (matched) return true
             start += 1

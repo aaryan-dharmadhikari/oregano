@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **136 tests, 0 failed**. `NativePlatform` is built by CI on
+  After both fixes the JS suite runs **138 tests, 0 failed**. `NativePlatform` is built by CI on
 every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
 second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
 `(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
@@ -84,11 +84,10 @@ BacktrackVM.matches(prog, s)
   == java.util.regex.Pattern.matches(re, s)          for every (re, s)
 ```
 
-`RE2Machine` agrees with java on the whole generated domain **except** for programs
-containing a zero-width assertion, which it cannot lower and refuses loudly
-(`bad inst: EMPTY_WIDTH`, §1.3). That is the only carve-out, and it is by name rather
-than by syntax: an earlier version of this document narrowed the claim to
-alternation-free patterns, which was false (`b*(([b][a]))*` on `"ba"`) and withdrawn.
+`RE2Machine` now evaluates the zero-width assertions in its epsilon closure as well, so it
+agrees with java on the whole generated domain, including the assertion programs that used to
+be its one carve-out. The earlier refusal is retained only as a defensive path for a genuinely
+unsupported instruction.
 The engine had a queue-cut defect — §1.1 — which is now fixed and held by a green
 check over the generated domain (§1.1: 891 cases in the recorded run; the exact split
 depends on how many draws contain an assertion, so the test prints it rather than
@@ -636,8 +635,9 @@ characters *after* the filter passes, where `RE2Machine` stays linear on both. T
 now a budgeted fallback — `BacktrackVM` and `CPSMatcher` run under an
 `8 × n × program-size` step budget and hand the program to the linear engine when it is
 exhausted — so both are flat at ~0.8 ms
-and no pattern in the bench corpus is superlinear. Programs with a zero-width assertion
-cannot fall back (`RE2Machine` cannot lower `EMPTY_WIDTH`) and remain unbounded. It is not a
+and no pattern in the bench corpus is superlinear. Zero-width assertions are lowered by
+`RE2Machine` too, so those programs can use the same bounded fallback; only a genuinely
+unsupported instruction would leave the backtracker unbounded. It is not a
 Boyer–Moore search and has no first-character bitmap. Full analysis and the next steps
 are in `docs/prefilters.md`.
 
@@ -799,13 +799,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **343 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **345 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **136 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **138 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -846,14 +846,12 @@ this verification effort:
   here. Surrogate pairs, `Pattern`'s
   `AllSet = [0, 0x1ffff]`, case folding (explicitly TODO in `Inst.matchRune`) and
   code points above the BMP are untested here.
-- **Zero-width assertions beyond `BacktrackVM` and `CPSMatcher`.** The parser now
-  implements `^ $ \b \B \A \z \Z` and those two engines evaluate them. `RE2Machine`
-  cannot lower them — it throws `bad inst: EMPTY_WIDTH` at match time — and the macro's
-  codegen refuses to expand a program containing one (`Unsupported op: EMPTY_WIDTH`, a
-  compile-time abort), so an anchored pattern through `"re".regex` does not compile
-  rather than matching without the assertion. Neither of those is verified here: the
-  suites check only the two engines that implement the assertions, and the
-  `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
+- **Zero-width assertions in the macro.** The parser implements `^ $ \b \B \A \z \Z`, and
+  `BacktrackVM`, `CPSMatcher` and `RE2Machine` evaluate them. The macro's codegen still refuses
+  to expand a program containing one (`Unsupported op: EMPTY_WIDTH`, a compile-time abort), so
+  an anchored pattern through `"re".regex` does not compile rather than matching without the
+  assertion. The macro path is not verified here: the suites check the engines that implement
+  the assertions; the `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
   absent from the front end. Lazy quantifiers are **implemented** (§9.10); two shapes java
   rejects are still accepted here (`a**`, `[a-\d]`), pinned in `ParserDifferential`.
@@ -938,7 +936,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 343 / JS 136 are green.
+JVM 345 / JS 138 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1019,7 +1017,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 343 tests on the JVM, 136 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 345 tests on the JVM, 138 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1110,5 +1108,8 @@ body alternative restored the *previous* `loopEntry`, so a body that returned em
 the `entry == pos` guard and was entered again indefinitely. `^(a*?)*?b$` on `"ab"` (java: true)
 did not finish, and `^(a*?b*?)*?$` on `"aaabbb"` reached the unbudgeted empty-width fallback.
 The body alternative now restores the entry to the position it is being re-entered at, so an empty
-body forces the exit. Both cases are pinned in `LoopLazyTableTests` and finish. The empty-width
-fallback is still unbudgeted by construction, but these two cases no longer depend on it.
+body forces the exit. Both cases are pinned in `LoopLazyTableTests` and finish. `RE2Machine`
+now also evaluates `EMPTY_WIDTH` in its epsilon closure, so `BacktrackVM` can hand assertion
+programs to the Pike VM instead of running them unbudgeted; the remaining unbounded path is only
+for an instruction the Pike VM cannot lower at all. `LoopLazyTableTests` additionally compares
+`RE2Machine.matches`/`find` against java for `^ $ \A \z \b \B`, including a `\Z` find.

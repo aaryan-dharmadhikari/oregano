@@ -132,11 +132,11 @@ class RE2Machine(val prog: Prog) extends Machine {
       * `a{0,500}?b` (1503 instructions) is three times faster iteratively, while ordinary
       * patterns are faster recursively.
       */
-    def add(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null): RE2Thread | Null =
-        if (prog.numInst > 512) addIterative(pc, pos, cap, q, t)
-        else addRecursive(pc, pos, cap, q, t)
+    def add(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null, input: CharSequence | Null = null): RE2Thread | Null =
+        if (prog.numInst > 512) addIterative(pc, pos, cap, q, t, input)
+        else addRecursive(pc, pos, cap, q, t, input)
 
-    private def addRecursive(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null): RE2Thread | Null = {
+    private def addRecursive(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null, input: CharSequence | Null): RE2Thread | Null = {
         if (pc == 0) t
         else if (q.contains(pc)) t
         else {
@@ -145,25 +145,30 @@ class RE2Machine(val prog: Prog) extends Machine {
 
             inst.op match {
                 case InstOp.FAIL => t
-                case InstOp.NOP => addRecursive(inst.out, pos, cap, q, t)
+                case InstOp.NOP => addRecursive(inst.out, pos, cap, q, t, input)
 
                 case InstOp.ALT | InstOp.LOOP =>
-                    val t1 = addRecursive(inst.out, pos, cap, q, t)
-                    addRecursive(inst.arg, pos, cap, q, t1)
+                    val t1 = addRecursive(inst.out, pos, cap, q, t, input)
+                    addRecursive(inst.arg, pos, cap, q, t1, input)
 
                 case InstOp.LOOP_LAZY =>
-                    val t1 = addRecursive(inst.arg, pos, cap, q, t)
-                    addRecursive(inst.out, pos, cap, q, t1)
+                    val t1 = addRecursive(inst.arg, pos, cap, q, t, input)
+                    addRecursive(inst.out, pos, cap, q, t1, input)
 
                 case InstOp.CAPTURE =>
                     if (inst.arg < ncap) {
                         val old = cap(inst.arg)
                         cap(inst.arg) = pos
-                        addRecursive(inst.out, pos, cap, q, null)
+                        addRecursive(inst.out, pos, cap, q, null, input)
                         cap(inst.arg) = old
                         t
                     }
-                    else addRecursive(inst.out, pos, cap, q, t)
+                    else addRecursive(inst.out, pos, cap, q, t, input)
+
+                case InstOp.EMPTY_WIDTH =>
+                    if (input == null) throw new IllegalStateException("add needs the input to evaluate EMPTY_WIDTH")
+                    else if (EmptyWidth.test(inst.arg, input, pos)) addRecursive(inst.out, pos, cap, q, t, input)
+                    else t
 
                 case InstOp.MATCH | InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL =>
                     val thread = if t == null then alloc(inst) else { t.inst = inst; t }
@@ -216,7 +221,7 @@ class RE2Machine(val prog: Prog) extends Machine {
     private inline val AddAltRight = 1 // evaluate pc with the result of the left branch
     private inline val AddCapRestore = 2 // restore a capture slot after the whole subtree
 
-    private def addIterative(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null): RE2Thread | Null = {
+    private def addIterative(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null, input: CharSequence | Null): RE2Thread | Null = {
         ensureAddStack(2 * prog.numInst + 8)
         var sp = 0
         var res: RE2Thread | Null = null
@@ -262,6 +267,13 @@ class RE2Machine(val prog: Prog) extends Machine {
                             addPcKind(sp) = AddAltRight; addPc(sp) = inst.out; sp += 1
                             addPcKind(sp) = AddCall; addPc(sp) = inst.arg; addT(sp) = curT; sp += 1
 
+                        case InstOp.EMPTY_WIDTH =>
+                            if (input == null) throw new IllegalStateException("add needs the input to evaluate EMPTY_WIDTH")
+                            else if (EmptyWidth.test(inst.arg, input, pos)) {
+                                addPcKind(sp) = AddCall; addPc(sp) = inst.out; addT(sp) = curT; sp += 1
+                            }
+                            else res = curT
+
                         case InstOp.CAPTURE =>
                             if (inst.arg < ncap) {
                                 val old = cap(inst.arg)
@@ -293,7 +305,7 @@ class RE2Machine(val prog: Prog) extends Machine {
         res
     }
 
-    def step(runq: RE2Queue, nextq: RE2Queue, pos: Int, rune: Int): Boolean = {
+    def step(runq: RE2Queue, nextq: RE2Queue, pos: Int, rune: Int, input: CharSequence | Null = null): Boolean = {
         var matchedHere = false
         var j = 0
 
@@ -326,7 +338,7 @@ class RE2Machine(val prog: Prog) extends Machine {
                     case InstOp.RUNE_ANY_NOT_NL => addNext = rune != '\n'
                     case _ => throw new IllegalStateException(s"bad inst: ${inst.op}")
                 }
-                if (addNext) t = add(inst.out, pos + 1, t.cap, nextq, t)
+                if (addNext) t = add(inst.out, pos + 1, t.cap, nextq, t, input)
                 if (t != null) {
                     free(t)
                     runq.denseThreads(j) = null
@@ -349,10 +361,10 @@ class RE2Machine(val prog: Prog) extends Machine {
         }
         catch {
             case e: Throwable =>
-                // Leave the machine as if no call had happened. `add` throws on the instructions it
-                // cannot lower (the zero-width assertions) *after* writing their slot into the queue,
-                // so without this the next call finds the slot taken, skips the instruction and reports
-                // a verdict that never evaluated it -- see docs/verification.md §1.3.
+                // Leave the machine as if no call had happened. `add` can throw after writing its
+                // slot into the queue (for example on an unsupported instruction), so without this
+                // the next call finds the slot taken and skips the instruction -- see
+                // docs/verification.md §1.3.
                 q0.clear()
                 q1.clear()
                 // ...and the spans too: a failed call must not leave a half-written
@@ -412,10 +424,10 @@ class RE2Machine(val prog: Prog) extends Machine {
                 var i = 0
                 while (i < ncap) { cap(i) = -1; i += 1 }
                 cap(0) = pos
-                val _ = add(prog.start, pos, cap, runq, null)
+                val _ = add(prog.start, pos, cap, runq, null, input)
             }
             val rune = if pos < len then input.charAt(pos).toInt else -1
-            if (step(runq, nextq, pos, rune)) found = true
+            if (step(runq, nextq, pos, rune, input)) found = true
             val tmp = runq; runq = nextq; nextq = tmp
             if (pos >= len) done = true else pos += 1
         }
@@ -432,11 +444,11 @@ class RE2Machine(val prog: Prog) extends Machine {
         matchcap.indices.foreach(i => matchcap(i) = -1)
         matchcap(0) = 0
 
-        val _ = add(prog.start, 0, matchcap.clone(), runq, null)
+        val _ = add(prog.start, 0, matchcap.clone(), runq, null, input)
 
         while (!runq.isEmpty) {
             val rune = if pos < input.length then input.charAt(pos).toInt else -1 // EOF
-            matched = step(runq, nextq, pos, rune)
+            matched = step(runq, nextq, pos, rune, input)
             // Only advance position if not at EOF
             if (pos < input.length) pos += 1
             val tmp = runq; runq = nextq; nextq = tmp

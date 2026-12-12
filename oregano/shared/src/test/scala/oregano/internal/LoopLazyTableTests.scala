@@ -66,6 +66,40 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
     }
   }
 
+  it should "evaluate zero-width assertions inside the Pike VM" in {
+    List(
+      ("^a", "a"),
+      ("a$", "a"),
+      ("\\Aabc\\z", "abc"),
+      ("\\bcat\\b", "cat"),
+      ("\\Bcat", "cat"),
+      ("^(a*?)*?b$", "ab"),
+      ("^(a*?b*?)*?$", "aaabbb")
+    ).foreach { case (re, in) =>
+      val pr = Pattern.compile(re)
+      val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+      withClue(s"Pike VM /$re/ on '$in': ") {
+        (prog.hasEmptyWidth, RE2Machine(prog).matches(in)) shouldBe
+          ((true, java.util.regex.Pattern.compile(re).matcher(in).matches()))
+      }
+    }
+  }
+
+  it should "find with zero-width assertions in the Pike VM" in {
+    List(
+      ("\\bcat\\b", "a cat!"),
+      ("\\Aabc", "xxabc"),
+      ("((?:[bc]*)+) +\\u0000{2}|\\Z", "cccb")
+    ).foreach { case (re, in) =>
+      val pr = Pattern.compile(re)
+      val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+      val jm = java.util.regex.Pattern.compile(re).matcher(in)
+      withClue(s"Pike VM find /$re/ on '$in': ") {
+        RE2Machine(prog).find(in) shouldBe jm.find()
+      }
+    }
+  }
+
   it should "keep nested lazy loops in the safety analysis" in {
     val prog = progOf("(a*?b*?)*?b")
     val lazyPcs = (0 until prog.numInst).filter(prog.getInst(_).op == InstOp.LOOP_LAZY)

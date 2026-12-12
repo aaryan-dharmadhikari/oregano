@@ -101,7 +101,8 @@ private object BacktrackingProgMatcher {
       * `docs/verification.md`), so delegating is invisible except in the time it takes.
       */
     private[internal] def isLinearlySearchable(prog: Prog): Boolean = {
-        if (prog.hasEmptyWidth) true // RE2Machine cannot lower assertions, so do not delegate
+        // Zero-width assertions are fixed-width and cannot make the staged search exponential.
+        if (prog.hasEmptyWidth) true
         else if (prog.hasLazyLoop) false // no Backoffs proof for a lazy loop: always delegate
         else {
             var pc    = 0

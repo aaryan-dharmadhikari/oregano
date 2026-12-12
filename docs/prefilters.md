@@ -138,9 +138,10 @@ forces the hand-off with a budget of one step and checks the spans against
 `java.util.regex` exactly, on six patterns whose captures are unambiguous — so "captures
 still work after the hand-off" is a tested claim, not an assumption.
 
-**The one hole:** a program containing a zero-width assertion cannot fall back, because
-`RE2Machine` cannot lower `EMPTY_WIDTH`. Both engines still run those to completion under
-backtracking.
+**The old hole:** a program containing a zero-width assertion could not fall back because
+`RE2Machine` could not lower `EMPTY_WIDTH`. The Pike VM now evaluates the assertion in its
+epsilon closure, so those programs use the same bounded hand-off; the backtracker only runs
+unbudgeted if the Pike VM throws for a genuinely unsupported instruction.
 
 ## The staged path
 
@@ -227,8 +228,7 @@ higher-priority thread extend a match to its longest form.
 
 `runtimeEngine.findFirstIn` had the same shape and a worse cause: `CPSMatcher.findCaps`
 restarts the matcher at every position, unbudgeted. It now tries one Pike VM pass with
-captures first (`re2FindCaps`) and only falls back to CPS for programs the VM cannot lower
-(zero-width assertions).
+captures first (`re2FindCaps`) and only falls back to CPS if the VM cannot lower the program.
 
 The staged `findFirstIn` and `split` were the worst of the three: they walk positions calling
 the prefix finder, which for a non-linear program delegates to CPS *per position*. Both now
