@@ -152,12 +152,15 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
 
                     def unapplySeq(input: CharSequence): Option[List[String]] = {
                         matchesWithCaps(input).map { caps =>
-                        caps.grouped(2)
-                            .drop(1)
-                            .collect {
-                                case Array(start, end) if start != -1 && end != -1 => input.subSequence(start, end).toString
-                            }
-                            .toList
+                        // a Scala extractor binds the groups, not the whole match, and an
+                        // unmatched group is `null` rather than absent: dropping it shortens
+                        // the list, which is a different answer from java's and Scala's
+                        (1 until caps.length / 2).toList.map { i =>
+                            val start = caps(2 * i)
+                            val end   = caps(2 * i + 1)
+                            if (start < 0 || end < 0) null.asInstanceOf[String]
+                            else input.subSequence(start, end).toString
+                        }
                         }
                     }
                 }

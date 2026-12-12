@@ -98,4 +98,29 @@ class StagedApiTests extends AnyFlatSpec {
       }
     }
   }
+
+  it should "report an unset group as null, not by dropping it" in {
+    // java's and Scala's extractors both keep the slot and put null in it; a shorter list
+    // is a different answer, not a formatting choice
+    List("(a)|(b)", "a(b)?", "(x)?(y)?").foreach { re =>
+      val pr = java.util.regex.Pattern.compile(re)
+      inputs.foreach { in =>
+        val m = pr.matcher(in)
+        val expected: Option[List[String]] =
+          if (m.matches())
+            Some((1 to m.groupCount).toList.map { i =>
+              if (m.start(i) < 0) null.asInstanceOf[String] else in.substring(m.start(i), m.end(i))
+            })
+          else None
+        withClue(s"$re / '$in': ") {
+          def got: Option[List[String]] = re match {
+            case "(a)|(b)"  => "(a)|(b)".regex.unapplySeq(in)
+            case "a(b)?"    => "a(b)?".regex.unapplySeq(in)
+            case _          => "(x)?(y)?".regex.unapplySeq(in)
+          }
+          assert(got == expected, s"got $got, java gives $expected")
+        }
+      }
+    }
+  }
 }

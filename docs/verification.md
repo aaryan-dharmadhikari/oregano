@@ -506,7 +506,10 @@ covered by the generated property test. `StagedApiTests` compares all four to
   java gives `[]`;
 - staged `unapplySeq` and `runtimeEngine.unapplySeq` disagreed about group 0 — a Scala
   extractor binds the *groups*, so group 0 must be dropped, which the staged one did and
-  the runtime engine did not.
+  the runtime engine did not;
+- staged `unapplySeq` *dropped* unmatched groups instead of reporting `null`, so `(a)|(b)`
+  on `"a"` gave `List("a")` where java and Scala both give `List("a", null)`. A shorter
+  list is a different answer, not a formatting choice.
 
 **The runtime engine's search methods.** `Regex.runtimeEngine` is what a non-stageable
 program becomes, so its `findPrefixOf`/`findFirstIn`/`split`/`unapplySeq` are checked
@@ -726,7 +729,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 308 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 309 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
