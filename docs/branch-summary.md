@@ -72,8 +72,9 @@ java unsets, and priority order under a counted repetition over a nullable body.
 - No Scala Native run: no clang on the build box.
 - `matchesWithCaps` on the *staged* path can still run unbudgeted when a program contains a
   zero-width assertion, because `RE2Machine` cannot lower `EMPTY_WIDTH`.
-- One unexplained boundary: `(a|b)*c` on ~1M characters still overflows, at a power-of-two
-  edge that points at array growth rather than recursion. Recorded, not diagnosed.
+- No unexplained boundaries left: an earlier note claimed `(a|b)*c` overflowed at ~1M
+  characters; that was a probe building its *pattern* from the input, so java compiled a
+  million-character pattern. The staged matcher takes a 1 048 577-character input in 49 ms.
 
 ## Verifying it
 

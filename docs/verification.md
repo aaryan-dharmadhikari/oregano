@@ -544,9 +544,12 @@ conservatively. It now accepts that shape, so the loop compiles to the iterative
 `StackOverflowError`, and 3.7× faster than delegating to the runtime matcher (11.6 ms).
 `EngineStackRobustnessTests` pins it.
 
-Still open at the far end: a ~1M-character input overwhelms something in that expression —
-the same bisection survives at 1 047 553 and fails at 1 048 576, a power-of-two boundary
-that points at a doubling/array-growth path rather than recursion. Not diagnosed.
+A 1 048 577-character input matches in 49 ms, so there is no length cliff left in the
+staged path. An earlier note here claimed one at ~1M; that was a bug in the probe, not in
+the engine: the probe wrote `("ab" * (len / 2) + "c").regex`, building the *pattern* from
+the input, which is not a compile-time literal and so went to `Regex.runtime` and had java
+compile a million-character pattern. `benchmark/.../MillionProbe.scala` measures the
+staged matcher directly and is the evidence for the numbers above.
 
 **Staged code size.** The staged matcher threads its continuation by splicing, so an
 `ALT` duplicates the continuation into both branches and the generated code is exponential
