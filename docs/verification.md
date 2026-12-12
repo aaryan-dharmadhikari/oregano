@@ -20,7 +20,23 @@ Two suites are JVM-only because they use `java.util.regex` as an oracle
 (`EngineAgreementProperties`) or measure wall-clock time
 (`LinearScalingProperties`); the other three carry no platform dependency and
 live in `oregano/shared/src/test`. Of those, the JVM and Scala.js targets were
-executed (§6.1). The `NativePlatform` target exists in `build.sbt` but no clang
+executed (§6.1).
+
+Running the Scala.js suite properly (it had been left at ten tests) found two
+platform problems that had nothing to do with the engines:
+
+- **Stack overflow is platform-specific.** The JVM throws `StackOverflowError`;
+  Scala.js throws `JavaScriptException` wrapping `RangeError: Maximum call stack size
+  exceeded`. `EngineStackRobustnessTests` only caught the JVM form, so on JS the overflow
+  propagated as a test error instead of being the result it measures. Fixed with a
+  portable `isStackOverflow`.
+- **The JS `java.util.regex` is a port, not OpenJDK**, and it disagrees on what a group
+  inside a repetition captures after an iteration that matched empty: OpenJDK keeps
+  `(0,0)`, the port reports unset. Any java-oracle suite run against it tests the port
+  rather than Oregano, so `StagedProgCaptureDifferentialTests`,
+  `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
+  `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
+  After both fixes the JS suite runs **124 tests, 0 failed**. The `NativePlatform` target exists in `build.sbt` but no clang
 toolchain is installed on the build box, so it was **not** run: "platform
 independent" is a property of the source, not a measured result for Native. The shared generator lives in
 `oregano/shared/src/test/scala/oregano/internal/InvariantGenerators.scala`.

@@ -47,7 +47,25 @@ lazy val oregano = crossProject(JVMPlatform, JSPlatform, NativePlatform)
         scalacOptions += "-Yexplicit-nulls",
     )
     .jsSettings(
-        libraryDependencies += "org.scala-lang" %% "scala3-library" % scalaVersion.value
+        libraryDependencies += "org.scala-lang" %% "scala3-library" % scalaVersion.value,
+        // Scala.js does not ship OpenJDK's `java.util.regex`; the port it does provide
+        // disagrees with it on edge cases (notably what a group inside a repetition
+        // captures after an iteration that matched empty: OpenJDK keeps (0,0), the port
+        // reports unset). A java-oracle suite run against that port is testing the port,
+        // not Oregano, so those suites are JVM-only. Everything that does not compare
+        // against java is still exercised on JS.
+        Test / unmanagedSources / excludeFilter := {
+            // the suites that compare capture spans against java on empty-iteration edge
+            // cases; `InvariantGenerators` is only a helper and stays
+            val javaOracle = Set(
+                "StagedProgCaptureDifferentialTests.scala",
+                "BackoffsCompletenessProperties.scala",
+                "CaptureSanityProperties.scala",
+                "DeterminismProperties.scala",
+                "RegexPropertyTests.scala"
+            )
+            new sbt.io.SimpleFilter(javaOracle.contains)
+        }
     )
     .jvmSettings(
         // runtime multi-stage programming (scala.quoted.staging) is JVM-only; used only by

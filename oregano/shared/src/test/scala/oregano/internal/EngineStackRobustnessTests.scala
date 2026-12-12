@@ -24,11 +24,24 @@ class EngineStackRobustnessTests extends AnyFlatSpec {
   private val prog = stagedProg("a*")
   private val cps  = stagedCPS("a*")
 
+  /** A stack overflow is platform-specific: the JVM throws `StackOverflowError`, Scala.js
+    * throws `JavaScriptException` wrapping a `RangeError: Maximum call stack size exc-
+    * eeded`. Treating only the JVM form as an overflow made this suite fail on Scala.js
+    * for a reason that had nothing to do with stack depth.
+    */
+  private def isStackOverflow(t: Throwable): Boolean = t match {
+    case _: StackOverflowError => true
+    case _ =>
+      val msg = Option(t.getMessage).getOrElse("") + " " +
+                Option(t.getCause).flatMap(c => Option(c.getMessage)).getOrElse("")
+      msg.contains("call stack") || msg.contains("stack size") || msg.contains("StackOverflow")
+  }
+
   /** true iff `m` returns (any result) without blowing the stack on "a"*n. */
   private def survives(m: CharSequence => Boolean, n: Int): Boolean = {
     val input = "a" * n
     try { m(input); true }
-    catch { case _: StackOverflowError => false }
+    catch { case t: Throwable if isStackOverflow(t) => false }
   }
 
   it should "let Prog (Backoffs, tailrec) match an input far past CPS's stack limit" in {
