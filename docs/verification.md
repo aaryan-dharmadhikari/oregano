@@ -522,6 +522,21 @@ found a real bug: `split` had ignored java's rules about the leading empty piece
 trailing empty pieces, so `"ab".split("(?:a+)+b")` gave `["", ""]` where java gives `[]`
 and `"abc"` gave `["c"]` where java gives `["", "c"]`.
 
+**What the parser accepts.** The escape gap was found by accident, in a test about character
+classes, so `ParserDifferential` asks it directly: a corpus of ~60 patterns covering literals,
+escapes, classes, groups, alternation, nesting, quantifiers, anchors and the malformed forms a
+parser must reject — checked in both directions, because a parser that accepts too much
+silently changes what a pattern means. Two divergences came out, both pinned with a set that
+fails loudly if the pin rots:
+
+- **Oregano rejects lazy quantifiers.** `a*?`, `a+?`, `a??`, `a{2,3}?` are java 8+ syntax and
+  Oregano's parser rejects the `?` after a quantifier. Laziness changes the order in which the
+  backtracker and the Pike VM try alternatives, so it is a different exploration rather than a
+  patch — a feature gap, deliberately not half-implemented.
+- **Oregano accepts two patterns java rejects.** `a**` (java: a quantifier cannot follow a
+  quantifier) and `[a-\d]` (java: a range endpoint cannot be a class escape). Both need a
+  change in how postfix operators and class ranges compose.
+
 **Character classes, exhaustively.** `parser.scala` carries a FIXME about "non-exhaustive
 sets", and class membership is where the `Diet[Int]` range arithmetic lives.
 `CharClassProperties` matches 17 classes — negation, adjacent ranges, `[\w-]`, `[\t-\r]`,
