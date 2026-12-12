@@ -799,7 +799,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **326 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **329 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
@@ -855,11 +855,8 @@ this verification effort:
   suites check only the two engines that implement the assertions, and the
   `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
-  absent from the front end. **Lazy quantifiers** (`a*?`, `a+?`, `a??`, `a{2,3}?`) are
-  *rejected*, where java accepts them since 8: laziness reorders which alternative the
-  backtracker and the Pike VM try first, so it is a gap in the engines, not a parser flag.
-  Two shapes java rejects are accepted here (`a**`, `[a-\d]`). All six cases are pinned in
-  `ParserDifferential`, which fails if a pin stops being accurate.
+  absent from the front end. Lazy quantifiers are **implemented** (§9.10); two shapes java
+  rejects are still accepted here (`a**`, `[a-\d]`), pinned in `ParserDifferential`.
 - **Thread-safety / concurrency.** See invariant 3.
 - **Performance in general.** Only invariant 4 makes a performance claim, and only for
   the linear engine's *work* on six patterns — not for time, allocation or throughput.
@@ -941,7 +938,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 326 / JS 127 are green.
+JVM 329 / JS 127 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1017,10 +1014,32 @@ Nothing on this branch is red: 323 tests on the JVM, 127 on JS, Native compiling
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
-1. **Lazy quantifiers.** The largest gap against java; `docs/lazy-quantifiers.md` scopes it file by
-   file, including the four suites to write first. It is a two-pass change, not a patch.
+1. ~~**Lazy quantifiers.**~~ Done (§9.10): `Regex.Lazy`, `Pattern.Rep0.lazyQ`, `LOOP_LAZY`, and
+   `LazyParity`'s 1260 runtime + 189 staged comparisons. `docs/lazy-quantifiers.md` keeps the
+   design record.
 2. **`matchesWithCaps` when the linear engine cannot report spans.** §4b's budgeted fallback covers
    matching, not this one call; the measurement is in `CapsBudgetProbe` and the wording in §4b is
    still the honest "unbounded in exactly one case".
 3. **Backreferences, lookaround, atomic and possessive groups.** Absent from the front end. Lazy
    quantifiers are in front of these because they need no new matching power, only a different order.
+
+### 9.10 Lazy quantifiers: 1260 runtime and 189 staged comparisons
+
+`a*?`, `a+?`, `a??`, `a{2,3}?` are implemented rather than rejected (`docs/lazy-quantifiers.md`).
+Four things made it less mechanical than it looks:
+
+- **Laziness is queue order, not a different program.** `LOOP_LAZY` keeps `LOOP`'s convention
+  (`out` = body, `arg` = exit); only which one the engine tries first changes. `ProgramCompiler`
+  had a `nongreedy` branch that swapped the fields instead, which would have made
+  `isLinearlySearchable`, `bodyNeedsRecursivePath` and the staged codegen all read the exit as the
+  body. Both branches now emit the same layout.
+- **Not every lazy form is a loop.** `x??` and every optional copy of `x{n,m}?` are exit-first
+  `Alt`s, which the staged codegen already orders correctly; only `x*?`, `x+?` and `x{n,}?` need
+  the opcode. Refusing all laziness on the fast path would have been needless delegation, and the
+  first version of the predicate test asserted exactly that mistake.
+- **The empty-body guard is the same guard.** `loopEntry(id) == pos` already meant "the body ran
+  here and consumed nothing"; a lazy loop only changes which branch is the alternative.
+- **Verdicts prove nothing.** `a*?` and `a*` both *match* `"aaa"`, and `a*?b` finds `(0,4)` on
+  `"aaab"` exactly as `a*b` does, because laziness does not move the start position. `LazyParity`
+  therefore compares find extents and capture spans, not just `matches`, over every input of
+  length 0-5 for twenty patterns, on both engines and on three staged patterns.

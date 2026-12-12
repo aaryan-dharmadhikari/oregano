@@ -67,19 +67,19 @@ class ProgramCompiler {
         }
     }
 
+    /** An unbounded loop. Greedy (`LOOP`) and lazy (`LOOP_LAZY`) produce the *same* instruction
+      * layout -- `out` is the body, `arg` is the exit hole -- and differ only in which of the two
+      * the engines try first. Keeping one layout is what lets every existing loop analysis
+      * (`isLinearlySearchable`, `bodyNeedsRecursivePath`, the staged codegen) read the body and the
+      * exit without knowing about laziness, and it is why the old `nongreedy` branch, which swapped
+      * the fields instead, was a trap rather than a shortcut.
+      */
     private def star(f1: Frag, nongreedy: Boolean): Frag = {
-        val f = newInst(InstOp.LOOP)
+        val f = newInst(if (nongreedy) InstOp.LOOP_LAZY else InstOp.LOOP)
         val i = progBuilder.getInst(f.i)
-        if (nongreedy) {
-            i.arg = f1.i
-            progBuilder.patch(f1.out, f.i)
-            Frag(f.i, f.i << 1)
-        }
-        else {
-            i.out = f1.i
-            progBuilder.patch(f1.out, f.i)
-            Frag(f.i, (f.i << 1) | 1)
-        }
+        i.out = f1.i
+        progBuilder.patch(f1.out, f.i)
+        Frag(f.i, (f.i << 1) | 1)
     }
 
   /* Below blindly reimplemented, perhaps useful for reference but currently unused. */
@@ -152,9 +152,9 @@ class ProgramCompiler {
         case Pattern.Cat(Nil) => nop()
         case Pattern.Cat(patterns) =>  patterns.map(compile).reduce(cat)
         case Pattern.Alt(left, right) => alt(compile(left), compile(right))
-        case Pattern.Rep0(pat, _) =>
+        case Pattern.Rep0(pat, _, lazyQ) =>
             val f = compile(pat)
-            star(f, false)
+            star(f, lazyQ)
 
         // case Pattern.Capture(idx, pat) => compile(pat)
         case Pattern.Capture(idx, pat) =>

@@ -14,7 +14,12 @@ enum Pattern {
     case Cat(patterns: List[Pattern])
     case Alt(left: Pattern, right: Pattern)
     case Class(diet: Diet[Int])
-    case Rep0(pat: Pattern, idx: Int)
+    /** `x*`, and with `lazyQ` set `x*?`: an unbounded repetition. `idx` identifies the loop for the
+      * engines' empty-body guard. Note that laziness is a *runtime ordering* property: the
+      * instruction layout is the same either way (`out` = body, `arg` = exit), which is what keeps
+      * the patch topology and every loop analysis unchanged.
+      */
+    case Rep0(pat: Pattern, idx: Int, lazyQ: Boolean = false)
     case Capture(groupIdx: Int, pat: Pattern)
 
     /** A zero-width assertion: matches the empty string, but only where the input is positioned
@@ -140,6 +145,48 @@ class PatternBuilder {
         case Regex.Between(r, n, m) =>
             val p = compile(r)
             Pattern.Cat(List.fill(n)(p) ++ List.fill(m - n)(Pattern.Alt(p, Pattern.Cat(Nil))))
+
+        // Laziness is decided per quantifier form, once, here.
+        case Regex.Lazy(inner) => inner match {
+            // `x*?`: the loop prefers to exit and enters the body only on backtracking.
+            case Regex.Rep0(r) =>
+                val p = compile(r)
+                val idx = numReps
+                numReps += 1
+                Pattern.Rep0(p, idx, lazyQ = true)
+
+            // `x+?`: one mandatory copy, then a lazy loop -- `a+?` must still consume one.
+            case Regex.Rep1(r) =>
+                val p = compile(r)
+                val idx = numReps
+                numReps += 1
+                Pattern.Cat(List(p, Pattern.Rep0(p, idx, lazyQ = true)))
+
+            // `x??`: exit first. No loop, so no opcode: an `Alt` with the empty branch on the left.
+            case Regex.Opt(r) =>
+                val p = compile(r)
+                Pattern.Alt(Pattern.Cat(Nil), p)
+
+            // `x{n}?`: an exact count cannot be lazy -- java accepts it and behaves greedily.
+            case Regex.Exactly(r, n) =>
+                val p = compile(r)
+                Pattern.Cat(List.fill(n)(p))
+
+            case Regex.AtLeast(r, n) =>
+                val p = compile(r)
+                val idx = numReps
+                numReps += 1
+                Pattern.Cat(List.fill(n)(p) :+ Pattern.Rep0(p, idx, lazyQ = true))
+
+            // `x{n,m}?`: EVERY optional copy is lazy, not just the last one. Making only the tail
+            // lazy passes `a{2,3}?` but turns `a{0,3}?` into something that prefers two `a`s.
+            case Regex.Between(r, n, m) =>
+                val p = compile(r)
+                Pattern.Cat(List.fill(n)(p) ++ List.fill(m - n)(Pattern.Alt(Pattern.Cat(Nil), p)))
+
+            case other =>
+                throw IllegalArgumentException(s"Lazy can only wrap a quantifier, got: $other")
+        }
 
         case Regex.Capture(r) =>
             val groupId = nextGroup

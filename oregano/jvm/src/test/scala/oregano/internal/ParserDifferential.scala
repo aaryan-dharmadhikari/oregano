@@ -47,12 +47,11 @@ class ParserDifferential extends AnyFlatSpec {
     val rejected = corpus.filterNot(javaAccepts)
     assert(rejected.isEmpty, s"corpus has patterns java rejects: $rejected")
 
-    // Lazy quantifiers are a feature gap, not a bug: java 8+ accepts `a*?` and matches as
-    // few characters as possible, Oregano's parser rejects the `?` after a quantifier.
-    // Implementing laziness means changing the order the backtracker and the Pike VM try
-    // their alternatives -- a different exploration, not a patch -- so it is pinned here
-    // rather than half-done.
-    val knownRejected = Set("a*?", "a+?", "a??", "a{2,3}?")
+    // Lazy quantifiers used to be a documented gap (`knownRejected`); they are implemented now,
+    // so the corpus above carries `a*?`, `a+?`, `a??` and `a{2,3}?` as ordinary accepted patterns
+    // and LazyParity checks that they agree with java. Nothing is expected to be rejected here
+    // any more, and keeping the set empty means the next divergence cannot hide behind it.
+    val knownRejected = Set.empty[String]
 
     val failures  = corpus.filterNot(oreganoAccepts)
     val newFaults = failures.toSet -- knownRejected

@@ -366,7 +366,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
         walk(inner, inRep)
       case Pattern.Cat(ps)         => ps.foreach(walk(_, inRep))
       case Pattern.Alt(l, r)       => walk(l, inRep); walk(r, inRep)
-      case Pattern.Rep0(inner, _)  => walk(inner, true)
+      case Pattern.Rep0(inner, _, _)  => walk(inner, true)
       case _                       => ()
     }
     walk(p, false)
@@ -386,7 +386,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       case Pattern.Lit(_) | Pattern.Class(_) => false
       case Pattern.Cat(ps)             => ps.exists(walk(_, inRep))
       case Pattern.Alt(l, r)           => walk(l, inRep) || walk(r, inRep)
-      case Pattern.Rep0(inner, _)      => walk(inner, true)
+      case Pattern.Rep0(inner, _, _)      => walk(inner, true)
       case Pattern.Capture(_, inner)   => walk(inner, inRep)
     }
     walk(p, false)
@@ -399,7 +399,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       case Pattern.Capture(idx, inner) => m(idx) = parent; walk(inner, idx)
       case Pattern.Cat(ps)             => ps.foreach(walk(_, parent))
       case Pattern.Alt(l, r)           => walk(l, parent); walk(r, parent)
-      case Pattern.Rep0(inner, _)      => walk(inner, parent)
+      case Pattern.Rep0(inner, _, _)      => walk(inner, parent)
       case _                           => ()
     }
     walk(p, 0)
@@ -421,7 +421,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       case Pattern.Lit(_) | Pattern.Class(_) | Pattern.Emp(_) => false
       case Pattern.Cat(ps)                                   => ps.exists(walk(_, inRep))
       case Pattern.Alt(l, r)                                 => walk(l, inRep) || walk(r, inRep)
-      case Pattern.Rep0(inner, _)                            => walk(inner, true)
+      case Pattern.Rep0(inner, _, _)                            => walk(inner, true)
       case Pattern.Capture(_, inner) =>
         (inRep && inner.isInstanceOf[Pattern.Capture]) || walk(inner, inRep)
     }

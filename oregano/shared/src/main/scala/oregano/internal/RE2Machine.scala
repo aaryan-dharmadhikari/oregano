@@ -141,6 +141,14 @@ class RE2Machine(val prog: Prog) extends Machine {
                     val t1 = add(inst.out, pos, cap, q, t)
                     add(inst.arg, pos, cap, q, t1)
 
+                // Laziness is nothing but queue order in a Pike VM: the exit is enqueued at higher
+                // priority than the body, so a match found down the exit path wins. The
+                // per-position `q.contains(pc)` check is the empty-body guard here, which is why
+                // this case needs no loop-entry bookkeeping of its own.
+                case InstOp.LOOP_LAZY =>
+                    val t1 = add(inst.arg, pos, cap, q, t)
+                    add(inst.out, pos, cap, q, t1)
+
                 case InstOp.CAPTURE =>
                     if (inst.arg < ncap) {
                         val old = cap(inst.arg)

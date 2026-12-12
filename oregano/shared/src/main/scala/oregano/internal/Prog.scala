@@ -20,6 +20,17 @@ final case class Prog(insts: IArray[Inst], start: Int, numCap: Int,
         while (i < insts.length && !hit) { if (insts(i).op == InstOp.EMPTY_WIDTH) hit = true; i += 1 }
         hit
     }
+
+    /** A lazy loop anywhere in the program. The staged fast path refuses these: Backoffs'
+      * Theorem 1 is an argument about greedy priority order, so a lazy loop has no soundness
+      * proof there and must delegate.
+      */
+    private[internal] lazy val hasLazyLoop: Boolean = {
+        var i   = 0
+        var hit = false
+        while (i < insts.length && !hit) { if (insts(i).op == InstOp.LOOP_LAZY) hit = true; i += 1 }
+        hit
+    }
     def numInst: Int = insts.length
 
     /** Dense id per LOOP instruction, plus the number of loops, computed once for the

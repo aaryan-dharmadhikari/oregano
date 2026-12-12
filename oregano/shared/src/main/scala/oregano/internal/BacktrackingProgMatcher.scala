@@ -102,6 +102,7 @@ private object BacktrackingProgMatcher {
       */
     private[internal] def isLinearlySearchable(prog: Prog): Boolean = {
         if (prog.hasEmptyWidth) true // RE2Machine cannot lower assertions, so do not delegate
+        else if (prog.hasLazyLoop) false // no Backoffs proof for a lazy loop: always delegate
         else {
             var pc    = 0
             var safe  = true

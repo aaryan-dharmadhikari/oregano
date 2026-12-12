@@ -182,6 +182,20 @@ object BacktrackVM {
                         push(inst.arg, pos, id, saved)      // exit alternative (restores loopEntry)
                         pc = inst.out                       // greedily enter the body
                     }
+                case InstOp.LOOP_LAZY =>
+                    // The mirror image: exit now, and keep one more iteration as the alternative.
+                    // The guard is the same one -- if the body was already entered at this position
+                    // and consumed nothing, entering it again cannot make progress, so only the
+                    // exit remains. Getting the pair backwards is how a lazy loop becomes greedy
+                    // in one engine and not the others.
+                    val id = loopId(pc)
+                    if (loopEntry(id) == pos) pc = inst.arg
+                    else {
+                        val saved = loopEntry(id)
+                        loopEntry(id) = pos
+                        push(inst.out, pos, id, saved)      // body alternative (restores loopEntry)
+                        pc = inst.arg                       // lazily take the exit
+                    }
             }
             if (fail) {
                 if (sp > 0) {

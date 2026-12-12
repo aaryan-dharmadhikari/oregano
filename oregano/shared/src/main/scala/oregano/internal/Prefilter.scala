@@ -163,7 +163,7 @@ private[internal] object Prefilter {
       Analysis(math.min(x.minLen, y.minLen), "", "", x.required intersect y.required,
         firstSet, nullable = x.nullable || y.nullable)
     case Pattern.Capture(_, x) => analyse(x)
-    case Pattern.Rep0(x, _) =>
+    case Pattern.Rep0(x, _, _) =>
       // can match empty, so the set it contributes is only a lower bound on the first
       // character -- the surrounding Cat unions it with what follows, which is why a
       // nullable element keeps `firstOpen` open rather than being merged here

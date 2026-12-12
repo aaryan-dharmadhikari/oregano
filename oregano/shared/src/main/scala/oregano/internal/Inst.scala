@@ -15,7 +15,7 @@ Main argument against (which I think is strong) is that mutability is nice for o
  */
 
 private enum InstOp {
-    case ALT, ALT_MATCH, CAPTURE, EMPTY_WIDTH, FAIL, MATCH, NOP, RUNE, RUNE1, RUNE_ANY, RUNE_ANY_NOT_NL, LOOP
+    case ALT, ALT_MATCH, CAPTURE, EMPTY_WIDTH, FAIL, MATCH, NOP, RUNE, RUNE1, RUNE_ANY, RUNE_ANY_NOT_NL, LOOP, LOOP_LAZY
     def isRuneOp: Boolean = ordinal >= InstOp.RUNE.ordinal && ordinal <= InstOp.RUNE_ANY_NOT_NL.ordinal
 }
 private object InstOp {
@@ -33,6 +33,7 @@ private object InstOp {
         case InstOp.RUNE_ANY        => '{InstOp.RUNE_ANY}
         case InstOp.RUNE_ANY_NOT_NL => '{InstOp.RUNE_ANY_NOT_NL}
         case InstOp.LOOP            => '{InstOp.LOOP}
+        case InstOp.LOOP_LAZY       => '{InstOp.LOOP_LAZY}
     }
 }
 

@@ -1,9 +1,33 @@
-# Lazy quantifiers: what it would take
+# Lazy quantifiers
 
-`a*?`, `a+?`, `a??`, `a{2,3}?` are rejected by the parser today, and that rejection is deliberate:
-see the comment above `postfixOps` in `parser.scala` and the pins in `ParserDifferential`. This note
-records why it is not a one-line acceptance and what the change actually touches, so the work can be
-done in one pass instead of rediscovered.
+**Implemented.** `a*?`, `a+?`, `a??`, `a{2,3}?` parse and behave as java does, verified by
+`LazyParity`: 1260 runtime cases (every input of length 0-5 over `{a,b}` for twenty patterns,
+comparing verdicts, find extents and capture spans against `java.util.regex`, on both Oregano
+engines) and 189 staged cases. This note is kept as the record of what the change touches and what
+the first three drafts of it got wrong; the sections below were the plan, and are now the design.
+
+## What actually landed
+
+- `Pattern.Rep0` carries `lazyQ`, and `Regex.Lazy` wraps a quantified node so the parser does not
+  have to grow a flag on every quantifier form. `PatternBuilder` decides what laziness means per
+  form: `x??` is an exit-first `Alt` and needs no opcode at all; `x{n}?` has no laziness (java
+  accepts it and behaves greedily); every optional copy of `x{n,m}?` is exit-first, not just the
+  last one.
+- `InstOp.LOOP_LAZY` keeps `LOOP`'s field convention (`out` = body, `arg` = exit) and differs only
+  in runtime order. The old `nongreedy` branch in `ProgramCompiler.star` did the opposite -- it
+  swapped the fields -- which would have made every loop analysis read the exit as the body. That
+  was the single most useful thing the review caught, and it is why the two live side by side in
+  one function with a comment.
+- `BacktrackVM`: exit first, body pushed as the alternative, same `loopEntry(id) == pos` guard
+  (if the body was already entered here and consumed nothing, only the exit remains).
+- `CPSMatcher`: both paths try `cont(p)` before the body, and a body that matches empty returns -1
+  instead of recursing (the exit has already failed at that position).
+- `RE2Machine`: the exit thread is enqueued before the body thread. Queue order *is* the priority,
+  and the per-position `q.contains(pc)` check is the empty-body guard, so that case needs no
+  bookkeeping of its own.
+- `Prog.hasLazyLoop` + `isLinearlySearchable` refusing it: Backoffs' Theorem 1 is a greedy
+  argument. A lazy *finite* alternation is not a loop and stays on the fast path, which the first
+  version of the predicate test got wrong by rejecting `a{0,3}?b` too.
 
 ## What laziness is
 

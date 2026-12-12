@@ -80,6 +80,12 @@ private enum Regex {
     /** `X{n,m}: at least n times, but more than m times */
     case Between(r: Regex, n: Int, m: Int)
 
+    /** `x*?`, `x+?`, `x??`, `x{n,m}?`: the quantifier under this node is lazy, i.e. it prefers the
+      * fewest repetitions and takes more only on failure. Wraps a quantified node; anything else is
+      * rejected by `PatternBuilder`.
+      */
+    case Lazy(r: Regex)
+
     /** `X??`: once or not at all */
     case LazyOpt(r: Regex)
 

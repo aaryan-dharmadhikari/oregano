@@ -226,14 +226,17 @@ private object parsers {
             case Some(Some(m)) if m < n => Left(Seq(s"repetition range {$n,$m} is out of order: the minimum is greater than the maximum"))
             case Some(Some(m))          => Right((r: Regex) => Between(r, n, m))
         }
-    }) <~ notFollowedBy('?') // `a{2,3}?` is lazy in java: reject it rather than mis-read it as `(a{2,3})?`, which accepts "a"
-    // `a*?`, `a+?`, `a??` are lazy quantifiers in java. Oregano has no laziness, and reading
-    // them as the greedy `(a*)?` is not a conservative approximation -- it changes the
-    // language, since `a+?b` would then accept "b" -- so they are rejected outright, the same
-    // way `{n,m}?` is rejected just above.
-    lazy val postfixOps = atomic(
+    })
+    // `a*?`, `a+?`, `a??`, `a{2,3}?`: the trailing `?` makes the quantifier lazy. It is wrapped in
+    // `Regex.Lazy` rather than folded into each quantifier, and `PatternBuilder` decides what
+    // laziness means for each form (an exact count has none; every optional copy of `{n,m}?` is
+    // lazy, not just the last). Reading it as the greedy `(a*)?` would be wrong, not merely
+    // imprecise: it changes the language, since `a+?b` would then accept "b".
+    private lazy val quantified: Parsley[Regex => Regex] = atomic(
         '*' #> Rep0.apply <|> '+' #> Rep1.apply <|> '?' #> Opt.apply <|> countedRep
-    ) <~ notFollowedBy('?')
+    )
+    lazy val postfixOps: Parsley[Regex => Regex] =
+        atomic(quantified <~ '?').map(f => (r: Regex) => Lazy(f(r))) <|> quantified
     lazy val predefinedEsc: Parsley[Regex] = atomic('\\' ~> predefined)
     lazy val predefined: Parsley[Regex] = choice[Regex](
         // zero-width assertions (java: `\b`/`\B` are Bound, `\A` is Begin, `\z` is End, `\Z` is
