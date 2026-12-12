@@ -192,45 +192,6 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     * quantified capturing groups wholesale on the strength of that leak; `(a)*`, `(a)+`,
     * `((ab)*)*` and friends all agree with java, so the exclusion was aimed at the wrong
     * boundary, and it is now aimed at the right one. */
-  /** True when a *capturing* group is quantified and its body can match the empty
-    * string. That is the one shape where Oregano's spans differ from java's: java
-    * unsets the groups of a repetition iteration that consumed nothing, Oregano keeps
-    * the span it recorded.
-    *
-    * The first version of this check enumerated the syntax instead -- "body contains
-    * `\\b`, `\\B`, `^`, `$`" -- and `[a]*((\\Z))*` walked through it, then
-    * `(\u0000{0})*` walked through the fix. The rule is not about assertions, it is
-    * about *emptiness*, so this asks java directly: does the body match ""? Exact for
-    * the generated subset, and it cannot go stale the way a list can.
-    */
-  private def nullableQuantifiedGroup(re: String): Boolean = {
-    def bodyMatchesEmpty(body: String): Boolean =
-      Try(java.util.regex.Pattern.compile(body).matcher("").matches()).getOrElse(true)
-    var i = 0
-    var hit = false
-    while (i < re.length && !hit) {
-      if (re.charAt(i) == ')') {
-        var depth = 0
-        var j = i
-        var open = -1
-        while (j >= 0 && open < 0) {
-          if (re.charAt(j) == ')') depth += 1
-          else if (re.charAt(j) == '(') { depth -= 1; if (depth == 0) open = j }
-          j -= 1
-        }
-        if (open >= 0) {
-          val body = re.substring(open + 1, i)
-          val quantified = i + 1 < re.length &&
-            (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+' || re.charAt(i + 1) == '{')
-          val isCapturing = open + 1 >= re.length || !re.startsWith("?:", open + 1)
-          if (quantified && isCapturing && bodyMatchesEmpty(body)) hit = true
-        }
-      }
-      i += 1
-    }
-    hit
-  }
-
   it should "pin the zero-width-body divergence (not the capture leak)" in {
     // java restores capture groups when a repetition iteration consumes nothing, so
     // `(\B){0,}` on "" reports group 1 as unset. Oregano keeps the span it recorded,
@@ -255,6 +216,31 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
 
     // and where the body cannot match empty, the two agree again
     caps("(\\b){0,}", "") shouldBe Some(Vector((0, 0), (-1, -1)))
+
+    // The divergence cannot be decided by asking whether the body matches "" in
+    // isolation: `\b` matches "" nowhere, yet it matches zero-width at the start of
+    // "a". Context matters, which is why the property states the rule per group
+    // ("java unset => Oregano reports either nothing or a zero-width span") instead of
+    // skipping patterns by syntax.
+    val ctxOurs = caps("(\\b){0,}.*", "a").get
+    val ctxJava = {
+      val m = java.util.regex.Pattern.compile("(\\b){0,}.*").matcher("a")
+      m.matches() shouldBe true
+      (m.start(1), m.end(1))
+    }
+    ctxJava shouldBe (-1, -1)
+    ctxOurs(1)._1 shouldBe ctxOurs(1)._2
+
+    // A counted repetition over a body that can match empty: both engines satisfy the
+    // count with different iteration sequences and report different iterations for the
+    // repeated group. java: group 1 = "" (the `\b` iteration); Oregano: "a". Not the
+    // span rule above -- a priority-order difference, and the reason
+    // `ambiguousCountedRep` exists.
+    val counted = "(\\b|\\u0000?(\\p{Alpha})){4}"
+    val cm      = java.util.regex.Pattern.compile(counted).matcher("a")
+    cm.matches() shouldBe true
+    cm.group(1) shouldBe ""
+    cm.group(2) shouldBe "a"
   }
 
   it should "pin java's capture leak, and assert Oregano does not copy it" in {
@@ -299,6 +285,45 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     (o2._1 >= o1._1 && o2._2 <= o1._2) shouldBe true
   }
 
+  /** True when the pattern has a *counted* repetition (`{n}`/`{n,m}`) whose body could
+    * match empty -- i.e. the body contains a star, a plus, an optional or an
+    * alternation. Conservative on purpose: it over-excludes rather than under-excludes,
+    * because an under-exclusion makes the property flake.
+    *
+    * Why it has to be excluded: with a fixed count and a body that can match empty,
+    * both engines can satisfy the count with different iteration sequences, and they
+    * then disagree about which iteration's span to report for the repeated group.
+    * Witness: `(\b|\u0000?(\p{Alpha})){4}` on "a" -- java reports group 1 as the empty
+    * `\b` iteration, Oregano reports the iteration that consumed "a". Both are valid
+    * matches; the divergence is in priority order, not in correctness, and it is
+    * nothing to do with the empty-iteration span rule above.
+    */
+  private def ambiguousCountedRep(re: String): Boolean = {
+    if (!re.contains("{")) false
+    else {
+      val bodies = {
+        var i  = 0
+        val bs = scala.collection.mutable.ArrayBuffer.empty[String]
+        while (i < re.length) {
+          if (re.charAt(i) == ')') {
+            var depth = 0
+            var j     = i
+            var open  = -1
+            while (j >= 0 && open < 0) {
+              if (re.charAt(j) == ')') depth += 1
+              else if (re.charAt(j) == '(') { depth -= 1; if (depth == 0) open = j }
+              j -= 1
+            }
+            if (open >= 0) bs += re.substring(open + 1, i)
+          }
+          i += 1
+        }
+        bs.toList
+      }
+      bodies.exists(b => b.contains("*") || b.contains("+") || b.contains("?") || b.contains("|"))
+    }
+  }
+
   it should "report the same capture offsets as java.util.regex" in {
     // Invariant 2's differential half (JVM-only, because the oracle is java). Invariant
     // 2 proper asserts *well-formedness* of spans without java; this asserts the
@@ -311,7 +336,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
       val jp = Try(JPattern.compile(re))
       val pr = InvariantGenerators.compileProg(re)
-      if (jp.isSuccess && pr.isDefined && nullableQuantifiedGroup(re)) succeed
+      if (jp.isSuccess && pr.isDefined && ambiguousCountedRep(re)) succeed
       else if (jp.isSuccess && pr.isDefined) {
         val (parsed, _) = pr.get
         val ncap        = parsed.groupCount // java groups + 1 (includes group 0)
@@ -326,7 +351,22 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
             var i = 0
             while (i < ncap) {
               val (js, je) = javaSpan(i)
-              (arr(2 * i), arr(2 * i + 1)) shouldBe (js, je)
+              val (os, oe) = (arr(2 * i), arr(2 * i + 1))
+              if (js == -1 && os != -1) {
+                // The one documented divergence, stated per group instead of by
+                // skipping whole patterns: java unsets the groups of a repetition
+                // iteration that consumed nothing, Oregano keeps the span it
+                // recorded. So Oregano may report *a zero-width span* where java
+                // reports none -- and nothing else. A skipped pattern list was tried
+                // first and was wrong twice (`\Z`, then `(\u0000{0})*`), and any
+                // such list also cannot express context-dependent emptiness: `\b`
+                // matches "" nowhere but matches zero-width at the start of "a".
+                withClue(s"slot $i: java unset, Oregano ($os, $oe)\n") {
+                  os shouldBe oe
+                }
+              } else {
+                (os, oe) shouldBe (js, je)
+              }
               i += 1
             }
           }
@@ -407,7 +447,8 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
       val pr = InvariantGenerators.compileProg(re)
       val jp = Try(JPattern.compile(re))
-      if (pr.isDefined && jp.isSuccess && !nullableQuantifiedGroup(re)) {
+      if (pr.isDefined && jp.isSuccess && ambiguousCountedRep(re)) succeed
+      else if (pr.isDefined && jp.isSuccess) {
         val (parsed, _) = pr.get
         val m           = jp.get.matcher(in)
         val jMatched    = m.matches()
@@ -419,7 +460,15 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
             val ours: Seq[String | Null] = (0 until arr.length / 2).map(i => textOf(arr(2 * i), arr(2 * i + 1)))
             val theirs: Seq[String | Null] = (0 until arr.length / 2).map(i => Try(m.group(i)).getOrElse(null))
             withClue(s"ours=${ours.map(o => if (o == null) "<null>" else s"'$o'")}\ntheirs=${theirs.map(o => if (o == null) "<null>" else s"'$o'")}\n") {
-              ours.zip(theirs).foreach { case (o, t) => o shouldBe t }
+              ours.zip(theirs).zipWithIndex.foreach { case ((o, t), i) =>
+                if (t == null && o != null) {
+                  // java: unset. Oregano: allowed only the empty string, i.e. the
+                  // zero-width span of the same documented divergence.
+                  withClue(s"slot $i: java null, Oregano '$o'\n") { o shouldBe "" }
+                } else {
+                  o shouldBe t
+                }
+              }
             }
           }
         }

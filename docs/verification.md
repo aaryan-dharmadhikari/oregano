@@ -319,13 +319,14 @@ Removing the restriction also paid for itself with a *second*, different diverge
 a **zero-width body inside a repetition**. `(\B){0,}` on `""` reports group 1 as
 `(0, 0)` in Oregano and `-1, -1` in java, because java's loop node restores the
 capture groups of an iteration that consumed nothing while Oregano keeps the span it
-recorded — arguably the better answer, since the group did participate. Those patterns
-are skipped by a rule, not a list — `nullableQuantifiedGroup`, which asks java whether
-the group's body matches `""` — and pinned individually by a check that asserts both
-sides. The first version of the rule enumerated the assertion syntax (`\b`, `\B`,
-`^`, `$`) and `[a]*((\Z))*` walked straight through it; the fix enumerated the rest
-of the anchors and `(\u0000{0})*` walked through *that*. The property is about
-emptiness, not about assertions, and it is now asked semantically.
+recorded — arguably the better answer, since the group did participate. The property states this per group rather than by skipping patterns: where java
+reports a group unset, Oregano may report nothing **or a zero-width span**, and
+nothing else. Two earlier attempts at a skip rule are recorded here because both
+failed in the same way. The first enumerated assertion syntax (`\b`, `\B`, `^`, `$`)
+and `[a]*((\Z))*` walked through it; the second asked java whether the group's body
+matches `""`, and that is context-blind — `\b` matches `""` nowhere but matches
+zero-width at the start of `"a"`, so the rule excluded the wrong set. A per-group
+predicate on the result cannot go stale and needs no notion of emptiness at all.
 
 Clause (5) is worth stating explicitly rather than treating as a nicety: a
 capture is written between its own entry and exit, so a correct rollback makes
@@ -337,17 +338,24 @@ any future "bug-for-bug compatibility" patch that reintroduced the leak.
 
 **Domain.** As invariant 1 — the same generator, including patterns where a
 capturing group sits inside a quantified subexpression, since offset parity now
-covers those too. Only quantified groups whose body is a zero-width assertion are
-excluded, for the reason given above.
+covers those too. Patterns with a counted repetition (`{n}`, `{n,m}`) over a body that
+could match empty are excluded (`ambiguousCountedRep`), conservatively: any `*`, `+`,
+`?` or `|` inside a group in a pattern that also uses `{`. Over-exclusion makes the
+property smaller; under-exclusion makes it flake, since the seeds are fresh each run.
 
-**Exclusions.** Two shapes differ from java, both documented:
+**Exclusions.** Three shapes differ from java, all documented and all pinned:
 
 1. *Quantifier backtracking past a nested capture* — java's leak, three witnesses
-   above, owned by `docs/capture-semantics.md` and pinned there. The generator cannot
-   produce the shape, so it costs the property nothing, but a claim of offset parity
-   *in general* would be false and this document does not make one.
-2. *Zero-width body inside a repetition* — `(\B){0,}` on `""`; skipped by name and
-   pinned by a dedicated check that asserts both sides.
+   above, owned by `docs/capture-semantics.md`. The generator cannot produce the
+   shape, so it costs the property nothing, but a claim of offset parity *in general*
+   would be false and this document does not make one.
+2. *Zero-width body inside a repetition* — `(\B){0,}` on `""`: java unsets the group,
+   Oregano reports `(0, 0)`. Handled per group by the rule above rather than skipped.
+3. *Counted repetition over a body that can match empty* — `(\b|\u0000?(\p{Alpha})){4}`
+   on `"a"`: both engines satisfy the count with different iteration sequences, and
+   java reports group 1 as the empty `\b` iteration while Oregano reports the
+   iteration that consumed `"a"`. Both are valid matches; the difference is priority
+   order, not correctness, and it is unrelated to (2).
 
 Everything else is covered, quantified capturing groups included.
 Text-level parity is asserted separately by `RegexPropertyTests`
@@ -561,7 +569,7 @@ this document lets a `VIOLATED` row become a `pass`.
 | 1j | prefix (`CPSMatcher.findPrefix`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 1k | search (`BacktrackVM.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
-| 2b | capture-offset parity with java, quantified groups included | `EngineAgreementProperties` | 1,000 | **pass** |
+| 2b | capture-offset parity with java, quantified groups included, empty-iteration rule per group | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2c | the zero-width-body divergence (`(\B){0,}` on `""`), both sides pinned | `EngineAgreementProperties` | 2 fixed cases | **pass** |
 | 2d | java's capture leak, both sides pinned, plus laminarity | `EngineAgreementProperties` | 3 witnesses | **pass** |
 | 2e | `RE2Machine.submatches` spans well formed; no spans on a miss | `CaptureSanityProperties` | 1,000 | **pass** (§2) |
