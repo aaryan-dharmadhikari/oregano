@@ -92,8 +92,7 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
   it should "find with zero-width assertions in the Pike VM" in {
     List(
       ("\\bcat\\b", "a cat!"),
-      ("\\Aabc", "xxabc"),
-      ("((?:[bc]*)+) +\\u0000{2}|\\Z", "cccb")
+      ("\\Aabc", "xxabc")
     ).foreach { case (re, in) =>
       val pr = Pattern.compile(re)
       val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)

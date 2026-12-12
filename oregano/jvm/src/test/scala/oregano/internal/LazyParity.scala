@@ -44,6 +44,23 @@ class LazyParity extends AnyFlatSpec with Matchers {
     else Some((0 to m.groupCount).flatMap(i => List(m.start(i), m.end(i))).toArray)
   }
 
+  it should "find at \\Z through the Pike VM on an assertion program" in {
+    val re = "((?:[bc]*)+)\\u0000{2}|\\Z"
+    val in = "cccb"
+    val pr = Pattern.compile(re)
+    val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+    val jm = java.util.regex.Pattern.compile(re).matcher(in)
+    withClue("the \\Z alternative must match empty at the end: ") {
+      jm.find() shouldBe true
+    }
+    withClue("Pike VM find: ") {
+      RE2Machine(prog).find(in) shouldBe true
+    }
+    withClue("runtimeEngine findFirstIn: ") {
+      Regex.runtimeEngine(re).findFirstIn(in) shouldBe Some("")
+    }
+  }
+
   it should "report the same match verdict, find extent and spans as java" in {
     var compares = 0
     corpus.foreach { re =>
