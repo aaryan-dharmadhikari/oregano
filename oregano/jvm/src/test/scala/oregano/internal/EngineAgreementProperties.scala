@@ -192,6 +192,28 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     * quantified capturing groups wholesale on the strength of that leak; `(a)*`, `(a)+`,
     * `((ab)*)*` and friends all agree with java, so the exclusion was aimed at the wrong
     * boundary, and it is now aimed at the right one. */
+  it should "pin the UTF-16 and POSIX-class boundaries against java" in {
+    // Oregano's engines read a CharSequence one UTF-16 code unit at a time; java's read
+    // one *code point*. For everything in the generated (ASCII) domain that is
+    // invisible, and for a single non-BMP character it is not: `.` on "😀" is two code
+    // units, so Oregano says false and java says true. Documented in
+    // docs/verification.md §7 as an exclusion; this keeps it from drifting.
+    java.util.regex.Pattern.compile(".").matcher("😀").matches() shouldBe true
+    val emoji = InvariantGenerators.compileProg(".")
+    emoji shouldBe defined
+    CPSMatcher.matches(emoji.get._1.pattern, emoji.get._1.groupCount, "😀") shouldBe false
+
+    // `\p{...}` is java's POSIX set only (the US-ASCII definitions it uses when
+    // UNICODE_CHARACTER_CLASS is off): Alpha, Digit, L, ... -- `\p{L}` is a *general
+    // category* in java and is accepted there, while Oregano's parser takes only the
+    // thirteen POSIX names and rejects the rest at compile time. Loud, but a gap.
+    java.util.regex.Pattern.compile("\\p{L}").matcher("é").matches() shouldBe true
+    InvariantGenerators.compileProg("\\p{L}") shouldBe None
+    val alpha = InvariantGenerators.compileProg("\\p{Alpha}")
+    alpha shouldBe defined
+    CPSMatcher.matches(alpha.get._1.pattern, alpha.get._1.groupCount, "é") shouldBe false
+  }
+
   it should "pin the zero-width-body divergence (not the capture leak)" in {
     // java restores capture groups when a repetition iteration consumes nothing, so
     // `(\B){0,}` on "" reports group 1 as unset. Oregano keeps the span it recorded,

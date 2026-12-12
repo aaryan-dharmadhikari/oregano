@@ -550,8 +550,8 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (thirty tests in the five suites, 0 failures, 0 pending
-as of `face073`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+take ~5–7 s of test time (thirty-one tests in the five suites, 0 failures, 0 pending
+as of `a7f827b`). Nothing is `pendingUntilFixed` any more: the three engine defects this
 unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
 this document lets a `VIOLATED` row become a `pass`.
 
@@ -568,6 +568,7 @@ this document lets a `VIOLATED` row become a `pass`.
 | 1i | search (`CPSMatcher.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 1j | prefix (`CPSMatcher.findPrefix`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 1k | search (`BacktrackVM.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
+| 1l | the UTF-16 code-unit and POSIX-class boundaries, both sides | `EngineAgreementProperties` | 3 fixed cases | **pass** (§7) |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java, quantified groups included, empty-iteration rule per group | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2c | the zero-width-body divergence (`(\B){0,}` on `""`), both sides pinned | `EngineAgreementProperties` | 2 fixed cases | **pass** |
@@ -621,7 +622,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 287 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 288 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
@@ -663,7 +664,12 @@ this verification effort:
   (`RegexPropertyTests`). Offset-level parity holds over the generated domain but not
   in general: java's leak inside nested quantified captures is real (three witnesses
   reproduced), and these suites must not be "fixed" into hiding it.
-- **Unicode.** The generator is ASCII. Surrogate pairs, `Pattern`'s
+- **Unicode.** The generator is ASCII, and two boundaries are pinned rather than
+  merely described: the engines read a `CharSequence` one UTF-16 code unit at a time
+  while java reads one *code point*, so `.` on `"😀"` is `false` in Oregano and `true`
+  in java; and `\p{…}` covers java's thirteen POSIX names only (`Alpha`, `Digit`,
+  `Space`, …), so `\p{L}` — a general category java accepts — is a compile-time error
+  here. Surrogate pairs, `Pattern`'s
   `AllSet = [0, 0x1ffff]`, case folding (explicitly TODO in `Inst.matchRune`) and
   code points above the BMP are untested here.
 - **Zero-width assertions beyond `BacktrackVM` and `CPSMatcher`.** The parser now
