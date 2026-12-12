@@ -71,20 +71,32 @@ object Regex {
             internal.CPSMatcher.findCaps(parsed.pattern, groups, source, 0).map(caps => text(source, caps))
 
         def split(toSplit: CharSequence): Array[String] = {
+            // java's rules: no leading empty string when the match starts at 0, trailing
+            // empty strings dropped, and the whole input when nothing matches at all
+            val len    = toSplit.length
             val result = scala.collection.mutable.ArrayBuffer.empty[String]
-            var last = 0
-            var pos  = 0
-            var caps = internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, 0)
+            var last   = 0
+            var pos    = 0
+            var any    = false
+            var caps   = internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, 0)
             while (caps.isDefined) {
+                any = true
                 val c = caps.get
-                result += toSplit.subSequence(last, c(0)).toString
+                // java keeps a leading empty piece after a positive-width match at 0, but
+                // not after a zero-width one
+                if (!(result.isEmpty && c(0) == 0 && c(1) == 0))
+                    result += toSplit.subSequence(last, c(0)).toString
                 last = c(1)
-                pos = if (c(1) > c(0)) c(1) else c(1) + 1
-                caps = if (pos > toSplit.length) None
+                pos  = if (c(1) > c(0)) c(1) else c(1) + 1
+                caps = if (pos > len) None
                        else internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, pos)
             }
-            result += toSplit.subSequence(last, toSplit.length).toString
-            result.toArray
+            if (!any) Array(toSplit.toString)
+            else {
+                result += toSplit.subSequence(last, len).toString
+                while (result.nonEmpty && result.last.isEmpty) result.remove(result.length - 1)
+                result.toArray
+            }
         }
 
         def unapplySeq(input: CharSequence): Option[List[String]] =

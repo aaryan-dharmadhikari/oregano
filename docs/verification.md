@@ -497,6 +497,13 @@ per property compare against `java.util.regex`.
 1,574 ms → 1.6 ms; the staged path lands at 0.03–0.05 ms for all five pathological
 patterns, independent of n.
 
+**The runtime engine's search methods.** `Regex.runtimeEngine` is what a non-stageable
+program becomes, so its `findPrefixOf`/`findFirstIn`/`split`/`unapplySeq` are checked
+against `java.util.regex` directly (`RuntimeEngineTests`, 7 patterns × 14 inputs). That
+found a real bug: `split` had ignored java's rules about the leading empty piece and
+trailing empty pieces, so `"ab".split("(?:a+)+b")` gave `["", ""]` where java gives `[]`
+and `"abc"` gave `["c"]` where java gives `["", "c"]`.
+
 **Capture hand-off.** `matchesWithCaps` is now budgeted as well: `RE2Machine` already
 threaded a capture array per Pike-VM thread, so `matchesWithCaps` is the verdict search with
 the spans kept. `CaptureFallbackTests` forces the hand-off with a one-step budget and
@@ -694,7 +701,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 299 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 303 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
