@@ -192,12 +192,24 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     * quantified capturing groups wholesale on the strength of that leak; `(a)*`, `(a)+`,
     * `((ab)*)*` and friends all agree with java, so the exclusion was aimed at the wrong
     * boundary, and it is now aimed at the right one. */
-  private def quantifiedAssertionGroup(re: String): Boolean = {
+  /** True when a *capturing* group is quantified and its body can match the empty
+    * string. That is the one shape where Oregano's spans differ from java's: java
+    * unsets the groups of a repetition iteration that consumed nothing, Oregano keeps
+    * the span it recorded.
+    *
+    * The first version of this check enumerated the syntax instead -- "body contains
+    * `\\b`, `\\B`, `^`, `$`" -- and `[a]*((\\Z))*` walked through it, then
+    * `(\u0000{0})*` walked through the fix. The rule is not about assertions, it is
+    * about *emptiness*, so this asks java directly: does the body match ""? Exact for
+    * the generated subset, and it cannot go stale the way a list can.
+    */
+  private def nullableQuantifiedGroup(re: String): Boolean = {
+    def bodyMatchesEmpty(body: String): Boolean =
+      Try(java.util.regex.Pattern.compile(body).matcher("").matches()).getOrElse(true)
     var i = 0
     var hit = false
     while (i < re.length && !hit) {
       if (re.charAt(i) == ')') {
-        // matched opening paren
         var depth = 0
         var j = i
         var open = -1
@@ -211,11 +223,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
           val quantified = i + 1 < re.length &&
             (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+' || re.charAt(i + 1) == '{')
           val isCapturing = open + 1 >= re.length || !re.startsWith("?:", open + 1)
-          // every zero-width construct the parser accepts: the word boundaries plus the
-          // input anchors. `\Z` was missing at first and `[a]*((\Z))*` on "" walked
-          // straight through the gap, which is how a skip-list earns its keep.
-          val zeroWidth = List("\\b", "\\B", "\\A", "\\z", "\\Z", "^", "$").exists(body.contains)
-          if (quantified && isCapturing && zeroWidth) hit = true
+          if (quantified && isCapturing && bodyMatchesEmpty(body)) hit = true
         }
       }
       i += 1
@@ -303,7 +311,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
       val jp = Try(JPattern.compile(re))
       val pr = InvariantGenerators.compileProg(re)
-      if (jp.isSuccess && pr.isDefined && quantifiedAssertionGroup(re)) succeed
+      if (jp.isSuccess && pr.isDefined && nullableQuantifiedGroup(re)) succeed
       else if (jp.isSuccess && pr.isDefined) {
         val (parsed, _) = pr.get
         val ncap        = parsed.groupCount // java groups + 1 (includes group 0)
@@ -366,6 +374,54 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
         val expect = Try { jp.get.matcher(in).lookingAt() }.getOrElse(false)
         withClue(s"regex='$re' input='$in' java(lookingAt)=$expect\n") {
           CPSMatcher.findPrefix(parsed.pattern, parsed.groupCount, in) shouldBe expect
+        }
+      } else succeed
+    }
+    succeed
+  }
+
+  it should "agree with java's find on BacktrackVM.find too" in {
+    // Same oracle as the CPSMatcher search property, different engine: BacktrackVM is
+    // the one that actually backtracks, so a leftmost-search bug there would be
+    // invisible to the full-match property (which anchors both ends).
+    import java.util.regex.{Pattern as JPattern}
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      val pr = InvariantGenerators.compileProg(re)
+      val jp = Try(JPattern.compile(re))
+      if (pr.isDefined && jp.isSuccess) {
+        val (_, prog) = pr.get
+        val expect = Try { jp.get.matcher(in).find() }.getOrElse(false)
+        withClue(s"regex='$re' input='$in' java(find)=$expect\n") {
+          BacktrackVM.find(prog, in) shouldBe expect
+        }
+      } else succeed
+    }
+    succeed
+  }
+
+  it should "report the same capture text as java.util.regex, unset groups as null" in {
+    // Offsets (check 2b) say the spans agree; this says the *transform* from spans to
+    // matched strings agrees too -- the step the `Regex` façade and `unapplySeq`
+    // actually perform, where an unset group must come out null rather than "".
+    import java.util.regex.{Pattern as JPattern}
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      val pr = InvariantGenerators.compileProg(re)
+      val jp = Try(JPattern.compile(re))
+      if (pr.isDefined && jp.isSuccess && !nullableQuantifiedGroup(re)) {
+        val (parsed, _) = pr.get
+        val m           = jp.get.matcher(in)
+        val jMatched    = m.matches()
+        val caps        = CPSMatcher.matchesWithCaps(parsed.pattern, parsed.groupCount, in)
+        def textOf(s: Int, e: Int): String | Null = if (s < 0) null else in.substring(s, e)
+        withClue(s"regex='$re' input='$in'\n") {
+          caps.isDefined shouldBe jMatched
+          caps.foreach { arr =>
+            val ours: Seq[String | Null] = (0 until arr.length / 2).map(i => textOf(arr(2 * i), arr(2 * i + 1)))
+            val theirs: Seq[String | Null] = (0 until arr.length / 2).map(i => Try(m.group(i)).getOrElse(null))
+            withClue(s"ours=${ours.map(o => if (o == null) "<null>" else s"'$o'")}\ntheirs=${theirs.map(o => if (o == null) "<null>" else s"'$o'")}\n") {
+              ours.zip(theirs).foreach { case (o, t) => o shouldBe t }
+            }
+          }
         }
       } else succeed
     }

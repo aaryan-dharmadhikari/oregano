@@ -320,8 +320,12 @@ a **zero-width body inside a repetition**. `(\B){0,}` on `""` reports group 1 as
 `(0, 0)` in Oregano and `-1, -1` in java, because java's loop node restores the
 capture groups of an iteration that consumed nothing while Oregano keeps the span it
 recorded — arguably the better answer, since the group did participate. Those patterns
-are skipped by name (`quantifiedAssertionGroup`) and pinned individually by a check
-that asserts both sides.
+are skipped by a rule, not a list — `nullableQuantifiedGroup`, which asks java whether
+the group's body matches `""` — and pinned individually by a check that asserts both
+sides. The first version of the rule enumerated the assertion syntax (`\b`, `\B`,
+`^`, `$`) and `[a]*((\Z))*` walked straight through it; the fix enumerated the rest
+of the anchors and `(\u0000{0})*` walked through *that*. The property is about
+emptiness, not about assertions, and it is now asked semantically.
 
 Clause (5) is worth stating explicitly rather than treating as a nicety: a
 capture is written between its own entry and exit, so a correct rollback makes
@@ -538,8 +542,8 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (twenty-eight tests in the five suites, 0 failures, 0 pending
-as of `bda5c13`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+take ~5–7 s of test time (thirty tests in the five suites, 0 failures, 0 pending
+as of `face073`). Nothing is `pendingUntilFixed` any more: the three engine defects this
 unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
 this document lets a `VIOLATED` row become a `pass`.
 
@@ -555,11 +559,13 @@ this document lets a `VIOLATED` row become a `pass`.
 | 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
 | 1i | search (`CPSMatcher.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 1j | prefix (`CPSMatcher.findPrefix`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
+| 1k | search (`BacktrackVM.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java, quantified groups included | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2c | the zero-width-body divergence (`(\B){0,}` on `""`), both sides pinned | `EngineAgreementProperties` | 2 fixed cases | **pass** |
 | 2d | java's capture leak, both sides pinned, plus laminarity | `EngineAgreementProperties` | 3 witnesses | **pass** |
 | 2e | `RE2Machine.submatches` spans well formed; no spans on a miss | `CaptureSanityProperties` | 1,000 | **pass** (§2) |
+| 2f | capture *text* = java `group(i)`, unset groups `null` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear work, `visits(2n) ≤ 8·visits(n)` | `LinearScalingProperties` | 6 patterns × 4 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
@@ -607,7 +613,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 285 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 287 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
