@@ -34,12 +34,14 @@ package oregano.internal
 object BacktrackVM {
     /** Anchored full match: the match must start at 0 and finish at the end of the input. */
     def matches(prog: Prog, input: CharSequence): Boolean = {
+        if (!prog.prefilter.mayFullMatch(input)) return false
         val (loopId, numLoops) = prog.loopTable
         run(prog, loopId, numLoops, input, 0, anchorEnd = true)
     }
 
     /** `Matcher.find()`-style search: a match may start at any position and end anywhere. */
     def find(prog: Prog, input: CharSequence): Boolean = {
+        if (!prog.prefilter.mayContainMatch(input)) return false
         val (loopId, numLoops) = prog.loopTable
         val len = input.length
         var start = 0

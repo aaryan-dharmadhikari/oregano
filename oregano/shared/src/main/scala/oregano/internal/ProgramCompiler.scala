@@ -24,7 +24,7 @@ class ProgramCompiler {
         val f = compile(re)
         progBuilder.patch(f.out, newInst(InstOp.MATCH).i)
         progBuilder.setStart(f.i)
-        progBuilder.toProg
+        progBuilder.toProg.copy(prefilter = Prefilter.of(re))
     }
 
     private def newInst(op: InstOp): Frag = {

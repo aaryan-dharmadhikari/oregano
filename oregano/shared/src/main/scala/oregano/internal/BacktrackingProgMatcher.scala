@@ -194,23 +194,36 @@ private object BacktrackingProgMatcher {
         }
     }
 
-    def genMatcher(prog: Prog)(using Quotes): Expr[CharSequence => Boolean] = '{ (input: CharSequence) =>
-        val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, 0, '{ 0 }, cap = None, wholeMatch = true, k = (p: Expr[Int]) => p)}
-        result == input.length
+    def genMatcher(prog: Prog)(using Quotes): Expr[CharSequence => Boolean] = '{
+        val pf = ${Expr(prog.prefilter)}
+        (input: CharSequence) =>
+            if (!pf.mayFullMatch(input)) false
+            else {
+                val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, 0, '{ 0 }, cap = None, wholeMatch = true, k = (p: Expr[Int]) => p)}
+                result == input.length
+            }
     }
 
-    def genMatcherWithCaps(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = '{ (input: CharSequence) =>
-        val groups = Array.fill(${Expr(prog.numCap)})(-1)
-        groups(0) = 0
+    def genMatcherWithCaps(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = '{
+        val pf = ${Expr(prog.prefilter)}
+        (input: CharSequence) =>
+            if (!pf.mayFullMatch(input)) None
+            else {
+                val groups = Array.fill(${Expr(prog.numCap)})(-1)
+                groups(0) = 0
 
-        val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, prog.numCap, '{ 0 }, cap = Some('groups), wholeMatch = true, k = (p: Expr[Int]) => p)}
+                val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, prog.numCap, '{ 0 }, cap = Some('groups), wholeMatch = true, k = (p: Expr[Int]) => p)}
 
-        if result == input.length then Some(groups) else None
+                if result == input.length then Some(groups) else None
+            }
     }
 
-    def genPrefixFind(prog: Prog)(using Quotes): Expr[(Int, CharSequence) => Int] = '{ (startPos: Int, input: CharSequence) =>
-        /*val result: Int = */${compile(prog, prog.start, prog.numInst, 'input, 0, 'startPos, cap = None,  wholeMatch = false, k = (p: Expr[Int]) => p)}
-        //result
+    def genPrefixFind(prog: Prog)(using Quotes): Expr[(Int, CharSequence) => Int] = '{
+        val pf = ${Expr(prog.prefilter)}
+        (startPos: Int, input: CharSequence) =>
+            // the prefix/suffix claims are about position 0, so only consult them there
+            if (startPos == 0 && !pf.mayStartMatch(input)) -1
+            else ${compile(prog, prog.start, prog.numInst, 'input, 0, 'startPos, cap = None,  wholeMatch = false, k = (p: Expr[Int]) => p)}
     }
 
     // TODO: what is this for?

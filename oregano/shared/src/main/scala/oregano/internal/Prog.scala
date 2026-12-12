@@ -7,7 +7,8 @@ package oregano.internal
 
 import scala.quoted.*
 
-final case class Prog(insts: IArray[Inst], start: Int, numCap: Int) {
+final case class Prog(insts: IArray[Inst], start: Int, numCap: Int,
+                      prefilter: Prefilter = Prefilter.none) {
     def getInst(pc: Int): Inst = insts(pc)
     def numInst: Int = insts.length
 
@@ -92,7 +93,8 @@ object Prog {
     given ToExpr[Prog] {
         def apply(prog: Prog)(using Quotes): Expr[Prog] = {
             val instExprs: Expr[Seq[Inst]] = Expr.ofSeq(prog.insts.toSeq.map(Expr(_)))
-            '{Prog(IArray.from($instExprs), ${Expr(prog.start)}, ${Expr(prog.numCap)})}
+            val pfExpr = Expr(prog.prefilter)
+            '{Prog(IArray.from($instExprs), ${Expr(prog.start)}, ${Expr(prog.numCap)}, $pfExpr)}
         }
     }
 }

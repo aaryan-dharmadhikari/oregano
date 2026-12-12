@@ -197,18 +197,27 @@ private[oregano] object CPSMatcher {
         else None
     }
 
-    def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true)
-    def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true).isDefined
+    def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
+        if (!Prefilter.of(pattern).mayFullMatch(input)) None
+        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true)
+
+    def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
+        if (!Prefilter.of(pattern).mayFullMatch(input)) false
+        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true).isDefined
 
     /** `Matcher.lookingAt()`: anchored at the start, free at the end — the semantics
       * behind `findPrefixOf`, exposed so it can be checked on generated programs
       * rather than only through the compile-time macro.
       */
     def findPrefix(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
-        makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false).isDefined
+        if (!Prefilter.of(pattern).mayStartMatch(input)) false
+        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false).isDefined
 
     /** `Matcher.find()`: the leftmost match anywhere, i.e. try every start position in turn. */
     def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = {
+        // the same necessary condition, at the cheapest level: the input must at least be
+        // long enough and contain the required literals, or no start position can work
+        if (!Prefilter.of(pattern).mayContainMatch(input)) return false
         val len = input.length
         var start = 0
         while (start <= len) {

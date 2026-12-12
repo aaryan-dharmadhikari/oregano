@@ -465,6 +465,27 @@ counter is a proxy: it counts queue entries examined, so it would not see superl
 that lived *inside* one entry's constant work — nothing in the engine does per-entry work
 proportional to the input, but the counter cannot prove that negative.
 
+## 4b. Prefilters: rejecting without searching
+
+**Statement.** Before any engine runs, a necessary condition is checked: the input is
+long enough, contains every literal character the pattern requires, and -- for a full
+match -- starts and ends with the pattern's literal prefix and suffix. A rejection is
+therefore reached in one linear scan instead of an exponential one.
+
+**Check.** `PrefilterTests` (`oregano/shared/src/test`) asserts the analysis on the
+shapes it is easy to get wrong; the engine-agreement suites are the second net, since a
+wrong necessary condition turns a true match into a false one and 1,000 generated cases
+per property compare against `java.util.regex`.
+
+**Evidence.** `(?:a+)+b` on `"a" * 24`: `BacktrackVM` 541 ms → 0.39 ms, `CPSMatcher`
+1,574 ms → 1.6 ms; the staged path lands at 0.03–0.05 ms for all five pathological
+patterns, independent of n.
+
+**Exclusions.** It buys nothing when the required characters *are* present — the
+exponential remains, and §4's linear-engine claim is unaffected. It is not a
+Boyer–Moore search and has no first-character bitmap. Full analysis and the next steps
+are in `docs/prefilters.md`.
+
 ## 5. Backoffs completeness (Theorem 1)
 
 **Statement.** Let `bodyNeedsRecursivePath` route a `LOOP` to the allocation-free
@@ -577,6 +598,7 @@ this document lets a `VIOLATED` row become a `pass`.
 | 2f | capture *text* = java `group(i)`, unset groups `null` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear work, `visits(2n) ≤ 8·visits(n)` | `LinearScalingProperties` | 6 patterns × 4 lengths | **pass** |
+| 4b | prefilters are necessary conditions (never reject a match) | `PrefilterTests` | 7 analysis cases + spot checks | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
 | 5b | the same corpus against java (tie-break) | `EngineAgreementProperties` | 13,548 pairs | **pass** |
 
@@ -622,7 +644,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 288 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 295 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

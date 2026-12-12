@@ -210,7 +210,14 @@ class RE2Machine(val prog: Prog) extends Machine {
     }
 
     def matches(input: CharSequence): Boolean =
-        try runMatch(input)
+        try {
+            if (!prog.prefilter.mayFullMatch(input)) {
+                // rejected before the machine ran: still report no spans, so the
+                // capture buffer never reads as a half-written match (§2)
+                matchcap.indices.foreach(i => matchcap(i) = -1)
+                false
+            } else runMatch(input)
+        }
         catch {
             case e: Throwable =>
                 // Leave the machine as if no call had happened. `add` throws on the instructions it

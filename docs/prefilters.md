@@ -1,0 +1,102 @@
+# Prefilters: why java survives the worst cases, and what Oregano now does about it
+
+## The measurement that started this
+
+`(?:a+)+b` on `"a" * 24`, `matches` semantics, one core:
+
+| engine | verdict | time |
+|---|---:|---:|
+| `java.util.regex` | false | 0.024 ms |
+| `BacktrackVM` | false | 541 ms |
+| `CPSMatcher` | false | 1,574 ms |
+
+Java is not three orders of magnitude better at backtracking. It runs the same
+exponential search — `(a+)+b` on a long `"a"` input is a well-known java hang. The
+difference is that java **never enters the search**: for a pattern with a required
+literal (`b` here), `Pattern.compile` builds a `Slice`/`Bm` node above the match tree, so
+the first thing the matcher does is look for `b` in the input. There is none, so the
+answer is one linear scan.
+
+Oregano had no such node. Every rejection cost 2ⁿ states.
+
+## What was added
+
+`Prefilter` (`oregano/shared/src/main/scala/oregano/internal/Prefilter.scala`): a
+necessary condition computed once from the compiled `Pattern`, and checked before any
+engine runs.
+
+```
+Prefilter(minLength: Int, prefix: String, suffix: String, required: Set[Int])
+```
+
+- `required` — literal characters that **must all** occur. `Lit(c)` requires `c`;
+  `Cat` unions its children; `Alt` **intersects**, because only what both branches need
+  is needed; `Rep0`/`Opt` contribute nothing.
+- `prefix`/`suffix` — literal strings the match must start/end with. Built by walking a
+  `Cat` from the left/right, and stopping at the first element that is not a pure
+  literal *or* can match empty (`(abc)*d` can start with `a` or `d`, so it has no
+  prefix). Zero-width assertions do not stop the walk (`^abc` does start with `abc`).
+- `minLength` — shortest possible match: sum across `Cat`, minimum across `Alt`, `n ×`
+  for exact repeats.
+
+Three entry points, so the check matches the semantics:
+
+| predicate | used by | claims |
+|---|---|---|
+| `mayFullMatch` | `matches` | length, required chars, prefix **and** suffix |
+| `mayStartMatch` | `lookingAt` / `findPrefixOf` | length, required chars, prefix |
+| `mayContainMatch` | `find` | length, required chars |
+
+## Where it is applied
+
+Runtime engines: `CPSMatcher.matches` / `matchesWithCaps` / `findPrefix` / `find`,
+`BacktrackVM.matches` / `find`, `RE2Machine.matches`. The `Prog` carries the prefilter
+(`Prog.prefilter`, set by `ProgramCompiler.compileRegexp`), so every `Prog`-based engine
+gets it for free.
+
+Staged path — the production one. `Prog`'s `ToExpr` splices the prefilter into the
+generated code, and `BacktrackingProgMatcher.genMatcher` / `genMatcherWithCaps` /
+`genPrefixFind` check it before the compiled automaton runs. For `genPrefixFind` the
+check is guarded by `startPos == 0`, because the prefix claim is about position 0.
+
+## Result
+
+Same inputs, after:
+
+| pattern (n = 24) | `BacktrackVM` before | after | `CPSMatcher` before | after |
+|---|---:|---:|---:|---:|
+| `(?:a+)+b` | 541 ms | **0.39 ms** | 1,574 ms | **1.6 ms** |
+| `(a*)*b` | 1,573 ms | **0.007 ms** | 1,685 ms | **0.047 ms** |
+| `(a|aa)*c` | 21 ms | **0.007 ms** | 29 ms | **0.041 ms** |
+
+Staged (macro) path, whose "before" is the JMH figure of 3.4 ms at n = 20 for
+`(?:a+)+b`: after, every one of `(?:a+)+b`, `(a+)+b`, `(a*)*b`, `(a|b)*#`, `[a-z]*#`
+lands at **0.03–0.05 ms** at n = 24, independent of n. The exponential is gone from these
+inputs — not because the search got better, but because it no longer starts.
+
+## What this does not do
+
+- **No help when the required characters are present.** `(?:a+)+b` on `"a"*20 + "b"`
+  still walks the 2²⁰ states. This is a filter for the rejection case, which is the
+  common one for a failing match, and nothing more. Theorem 2's exponential is untouched.
+- **It is not a Boyer–Moore search.** Java's `Bm` node skips through the input; this
+  scans once per required character set intersection, O(n) per call, which is enough for
+  the cases measured but is not the same machine.
+- **No first-character bitmap.** Java's `First`/`Start` node rejects before reading the
+  input at all when the first character cannot begin a match; that would help
+  `[a-z]*#`-style patterns slightly and is not implemented.
+- **Verdicts are unchanged by construction** — the predicates are necessary conditions
+  — and that is checked in two ways: `PrefilterTests` asserts the analysis itself on
+  the shapes that are easy to get wrong (a leading element that can match empty, an
+  alternation's intersection, an optional inside a prefix), and the engine-agreement
+  suites compare 1,000 generated cases per property against `java.util.regex`, so a
+  wrong condition shows up as a lost match, not as a slow one.
+
+## Next, in order of value
+
+1. **`First`-style bitmap**: reject on `input.charAt(0)` alone. Cheap, and it covers the
+   patterns where the required characters are common but the first character is not.
+2. **A real literal search** for the longest required literal (Boyer–Moore–Horspool),
+   instead of a per-character membership scan.
+3. **`find` on the staged path**: `macro.scala` loops over start positions; it should
+   consult `mayContainMatch` once before the loop, which it does not yet do.
