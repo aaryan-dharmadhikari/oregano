@@ -1108,8 +1108,14 @@ body alternative restored the *previous* `loopEntry`, so a body that returned em
 the `entry == pos` guard and was entered again indefinitely. `^(a*?)*?b$` on `"ab"` (java: true)
 did not finish, and `^(a*?b*?)*?$` on `"aaabbb"` reached the unbudgeted empty-width fallback.
 The body alternative now restores the entry to the position it is being re-entered at, so an empty
-body forces the exit. Both cases are pinned in `LoopLazyTableTests` and finish. `RE2Machine`
-now also evaluates `EMPTY_WIDTH` in its epsilon closure, so `BacktrackVM` can hand assertion
+body forces the exit. Both cases are pinned in `LoopLazyTableTests` and finish. The restoration
+alone was not enough: a stale entry left by a failed `ALT` branch could make a lazy loop skip a
+body it had never tried on the current path, and `^(a*?|b)*?b$` on `"aab"` returned false where
+java returns true. `BacktrackVM.run` therefore trails every `loopEntry` write and rewinds the
+trail to the mark stored in each choice point on backtracking. `LoopLazyTableTests` pins that
+counterexample too.
+
+`RE2Machine` now also evaluates `EMPTY_WIDTH` in its epsilon closure, so `BacktrackVM` can hand assertion
 programs to the Pike VM instead of running them unbudgeted; the remaining unbounded path is only
 for an instruction the Pike VM cannot lower at all. `LoopLazyTableTests` additionally compares
 `RE2Machine.matches`/`find` against java for `^ $ \A \z \b \B`, including a `\Z` find.

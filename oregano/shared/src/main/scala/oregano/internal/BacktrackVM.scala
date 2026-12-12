@@ -136,7 +136,36 @@ object BacktrackVM {
         var csPos   = new Array[Int](cap)
         var csLoop  = new Array[Int](cap) // loop id whose entry to restore, or -1
         var csSaved = new Array[Int](cap) // previous loopEntry value
+        var csMark  = new Array[Int](cap) // trail length at this choice point
         var sp = 0
+
+        // Loop entries are path-dependent state. An ALT branch that changes one must not leak it
+        // into the next branch, or a lazy loop can see entry == pos from a path where its body was
+        // never entered and skip the body (a false negative). Trail every change and rewind to
+        // the length stored in the choice point on backtracking.
+        var trailId  = new Array[Int](64)
+        var trailOld = new Array[Int](64)
+        var trailSize = 0
+        def setEntry(id: Int, value: Int): Unit = {
+            val old = loopEntry(id)
+            if (old != value) {
+                if (trailSize == trailId.length) {
+                    val n = trailId.length * 2
+                    trailId  = java.util.Arrays.copyOf(trailId, n)
+                    trailOld = java.util.Arrays.copyOf(trailOld, n)
+                }
+                trailId(trailSize) = id
+                trailOld(trailSize) = old
+                trailSize += 1
+                loopEntry(id) = value
+            }
+        }
+        def undoTrail(mark: Int): Unit = {
+            while (trailSize > mark) {
+                trailSize -= 1
+                loopEntry(trailId(trailSize)) = trailOld(trailSize)
+            }
+        }
         def push(pc: Int, pos: Int, loop: Int, saved: Int): Unit = {
             if (sp == cap) {
                 cap *= 2
@@ -144,8 +173,10 @@ object BacktrackVM {
                 csPos   = java.util.Arrays.copyOf(csPos, cap)
                 csLoop  = java.util.Arrays.copyOf(csLoop, cap)
                 csSaved = java.util.Arrays.copyOf(csSaved, cap)
+                csMark  = java.util.Arrays.copyOf(csMark, cap)
             }
             csPc(sp) = pc; csPos(sp) = pos; csLoop(sp) = loop; csSaved(sp) = saved
+            csMark(sp) = trailSize
             sp += 1
         }
 
@@ -180,8 +211,8 @@ object BacktrackVM {
                     if (loopEntry(id) == pos) pc = inst.arg // body matched empty -> exit, don't spin
                     else {
                         val saved = loopEntry(id)
-                        loopEntry(id) = pos
-                        push(inst.arg, pos, id, saved)      // exit alternative (restores loopEntry)
+                        setEntry(id, pos)
+                        push(inst.arg, pos, id, saved)      // exit alternative
                         pc = inst.out                       // greedily enter the body
                     }
                 case InstOp.LOOP_LAZY =>
@@ -193,11 +224,10 @@ object BacktrackVM {
                     val id = loopId(pc)
                     if (loopEntry(id) == pos) pc = inst.arg
                     else {
-                        loopEntry(id) = pos
+                        setEntry(id, pos)
                         // The body alternative must come back to *this* position's marker, not
                         // to the previous one: if the body matches empty, the guard above has to
-                        // see entry == pos and force the exit. Restoring the older value here
-                        // re-enters the empty body forever (`^(a*?)*?b$` on "ab").
+                        // see entry == pos and force the exit.
                         push(inst.out, pos, id, pos)        // body alternative
                         pc = inst.arg                       // lazily take the exit
                     }
@@ -206,7 +236,8 @@ object BacktrackVM {
                 if (sp > 0) {
                     sp -= 1
                     pc = csPc(sp); pos = csPos(sp)
-                    if (csLoop(sp) >= 0) loopEntry(csLoop(sp)) = csSaved(sp)
+                    undoTrail(csMark(sp))
+                    if (csLoop(sp) >= 0) setEntry(csLoop(sp), csSaved(sp))
                 } else done = true
             }
         }

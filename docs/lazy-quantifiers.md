@@ -52,6 +52,10 @@ below were the plan, and are now the design.
   matched. The alternative now restores `loopEntry(id) = pos`, so the empty-body guard forces the
   exit. This also makes the anchored nested case `^(a*?b*?)*?$` on `"aaabbb"` finish; both are in
   `LoopLazyTableTests`.
+- **Loop entries are path state, not global state.** Restoring only at loop choices let an `ALT`
+  branch leak an entry into a sibling branch: `^(a*?|b)*?b$` on `"aab"` skipped a body it had not
+  tried and returned false (java true). Every `loopEntry` write is now trailed and rewound to the
+  mark saved in each choice point on backtracking.
 
 ## What laziness is
 
