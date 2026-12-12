@@ -178,36 +178,89 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     succeed
   }
 
-  /** Patterns from the same generator in which no *capturing* group is quantified.
-    * Java's documented capture leak lives precisely in a quantified capturing group
-    * (`(a)*` keeps the last iteration's offsets after a backtrack that should have
-    * unset them), so that is the one place offsets may legitimately differ; outside
-    * it, offsets are supposed to be comparable. Detected syntactically (`)` followed
-    * by `*` or `+`), which is exact for this generator: classes hold letters only,
-    * so a `)` inside `[…]` cannot occur. */
-  private def noQuantifiedGroup(re: String): Boolean = {
+  /** True when a *capturing* group whose body is a zero-width assertion is quantified.
+    * Witness: `(\B){0,}` on `""` -- java reports group 1 as unset, Oregano reports
+    * `(0,0)`, because java's loop node restores the capture groups of an iteration that
+    * consumed nothing while Oregano keeps the span it recorded. Pinned below.
+    *
+    * This is *not* the Java capture leak of docs/capture-semantics.md. That one is real
+    * (three witnesses there, all reproduced: `((a))+(a)` on "aa", `(([c])[b])+(cb)` on
+    * "cbcb", `(([ac]))*c` on "c"), but it needs a group nested *inside* a quantified
+    * group whose iteration is then abandoned by backtracking, and this generator does not
+    * produce that shape -- which is why parity holds over the whole generated domain even
+    * though it does not hold in general. The earlier version of this test excluded
+    * quantified capturing groups wholesale on the strength of that leak; `(a)*`, `(a)+`,
+    * `((ab)*)*` and friends all agree with java, so the exclusion was aimed at the wrong
+    * boundary, and it is now aimed at the right one. */
+  private def quantifiedAssertionGroup(re: String): Boolean = {
     var i = 0
-    var ok = true
-    while (i < re.length - 1 && ok) {
-      if (re.charAt(i) == ')' && (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+')) ok = false
+    var hit = false
+    while (i < re.length && !hit) {
+      if (re.charAt(i) == ')') {
+        // matched opening paren
+        var depth = 0
+        var j = i
+        var open = -1
+        while (j >= 0 && open < 0) {
+          if (re.charAt(j) == ')') depth += 1
+          else if (re.charAt(j) == '(') { depth -= 1; if (depth == 0) open = j }
+          j -= 1
+        }
+        if (open >= 0) {
+          val body = re.substring(open + 1, i)
+          val quantified = i + 1 < re.length &&
+            (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+' || re.charAt(i + 1) == '{')
+          val isCapturing = open + 1 >= re.length || !re.startsWith("?:", open + 1)
+          val zeroWidth = body.contains("\\b") || body.contains("\\B") ||
+            body.contains("^") || body.contains("$")
+          if (quantified && isCapturing && zeroWidth) hit = true
+        }
+      }
       i += 1
     }
-    ok
+    hit
   }
 
-  private val genUnquantifiedGroups: org.scalacheck.Gen[String] =
-    InvariantGenerators.genRegex.suchThat(noQuantifiedGroup)
+  it should "pin the zero-width-body divergence (not the capture leak)" in {
+    // java restores capture groups when a repetition iteration consumes nothing, so
+    // `(\B){0,}` on "" reports group 1 as unset. Oregano keeps the span it recorded,
+    // (0,0). This is the divergence the generated property steps around. Java's capture
+    // leak on quantifier backtracking is a second divergence, but the generator does not
+    // reach it: it needs a group nested inside a quantified group whose iteration is
+    // abandoned. Those witnesses live in docs/capture-semantics.md.
+    def caps(re: String, in: String): Option[Vector[(Int, Int)]] =
+      InvariantGenerators.compileProg(re).flatMap { case (p, _) =>
+        CPSMatcher.matchesWithCaps(p.pattern, p.groupCount, in)
+          .map(_.toVector.grouped(2).map(a => (a(0), a(1))).toVector)
+      }
 
-  it should "report the same capture offsets as java.util.regex when no group is quantified" in {
+    val ours = caps("(\\B){0,}", "")
+    ours shouldBe Some(Vector((0, 0), (0, 0)))
+
+    val jm = java.util.regex.Pattern.compile("(\\B){0,}").matcher("")
+    jm.matches() shouldBe true
+    // java reports an unset group as (-1, -1) rather than throwing -- `start` only
+    // throws when no match has been attempted at all.
+    (jm.start(1), jm.end(1)) shouldBe (-1, -1)
+
+    // and where the body cannot match empty, the two agree again
+    caps("(\\b){0,}", "") shouldBe Some(Vector((0, 0), (-1, -1)))
+  }
+
+  it should "report the same capture offsets as java.util.regex" in {
     // Invariant 2's differential half (JVM-only, because the oracle is java). Invariant
     // 2 proper asserts *well-formedness* of spans without java; this asserts the
-    // stronger property where it is legitimately achievable: outside the leak, the
-    // spans must be the same numbers java reports, not merely sane ones.
+    // stronger property: the spans must be the same numbers java reports, not merely
+    // sane ones. It was restricted to patterns with no quantified capturing group,
+    // on the belief that java's capture semantics diverge there -- a probe of ten
+    // such patterns (`(a)*`, `(a)+`, `((ab)*)*`, `((a)|(b))*`, ...) found agreement on
+    // every one, so the restriction was removed rather than kept on a hunch.
     import java.util.regex.{Pattern as JPattern}
-    forAll(genUnquantifiedGroups, InvariantGenerators.genInput) { (re, in) =>
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
       val jp = Try(JPattern.compile(re))
       val pr = InvariantGenerators.compileProg(re)
-      if (jp.isSuccess && pr.isDefined) {
+      if (jp.isSuccess && pr.isDefined && quantifiedAssertionGroup(re)) succeed
+      else if (jp.isSuccess && pr.isDefined) {
         val (parsed, _) = pr.get
         val ncap        = parsed.groupCount // java groups + 1 (includes group 0)
         val matcher     = jp.get.matcher(in)

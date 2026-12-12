@@ -97,7 +97,9 @@ green:
    character, so a 16-character draw is already seconds and one more nesting level is
    minutes. Deep-iteration coverage instead comes from invariant 5, which
    enumerates every string up to length 8 for its 17 families.
-3. **Green.** Capture-offset parity with java outside the leak — see invariant 2.
+3. **Green.** Capture-offset parity with java over the generated domain, quantified
+   capturing groups included; two documented divergences outside it — see invariant 2.
+3b. **Green.** The zero-width-body divergence, pinned with both sides asserted.
 4. **Green.** Full stack through the public `"re".regex` macro: 12 fixed cases
    checking verdict, capture offsets, `findPrefixOf`, `findFirstIn` and `split`
    against java, plus 5 `unapplySeq` cases (nulls included). This is the check that
@@ -285,15 +287,39 @@ generated cases; (1)–(4) in one property, (5) in a second. No java involved, s
 this runs on the JVM, Scala.js and Scala Native.
 
 *Offset parity* — `EngineAgreementProperties` (`oregano/jvm/src/test`), the same
-generator restricted to patterns in which **no capturing group is quantified**
-(`(...)*`, `(...)+` excluded; detected syntactically as `)` followed by `*`/`+`,
-which is exact because the generated classes hold letters only). For 1,000 generated
-cases it asserts the strong form of the statement: not merely that the spans are
-sane, but that `arr(2i), arr(2i+1)` equals `java.Matcher.start(i), end(i)` for every
-group `i`, with unset groups on both sides (`java` throws `IllegalStateException`
-for an unmatched group; Oregano reports `-1, -1`). This is where invariant 2 makes
-a *parity* claim rather than a sanity one, and the restriction is the precise
-boundary of that claim.
+generator, no restriction: 1,000 generated cases asserting the strong form of the
+statement — not merely that the spans are sane, but that `arr(2i), arr(2i+1)` equals
+`java.Matcher.start(i), end(i)` for every group `i`, unset groups included (`java`
+reports an unset group as `-1, -1`, like Oregano). This is where invariant 2 makes a
+*parity* claim rather than a sanity one.
+
+This property used to exclude quantified capturing groups (`(a)*`) wholesale, on the
+theory that java's capture leak lived there. The theory was right about the leak and
+wrong about its trigger. Fifteen cases with quantified capturing groups and a
+backtrack — `(a)*a` on `"aaa"`, `(a){1,3}a`, `(a)*(a)`, `((a)*)*a`, `(a|ab)*c`,
+`(a)*ab`, `(ab)*a`, `(a*)*a`, `((a)(b))*c`, `((ab)|(a))*c`, … — agree with java on
+every group, so the exclusion was cutting out the shapes that do *not* diverge.
+
+Java's leak needs three things at once: a group **nested** inside a quantified group, a
+backtrack, and the abandoned iteration having captured. `docs/capture-semantics.md`
+gives three witnesses and all three reproduce exactly:
+
+```
+((a))+(a)        on "aa"    java g2 = (1,2)   Oregano g2 = (0,1)
+(([c])[b])+(cb)  on "cbcb"  java g2 = (2,3)   Oregano g2 = (0,1)
+(([ac]))*c       on "c"     java g2 = (0,1)   Oregano g2 = -1,-1
+```
+
+The generator cannot build that shape, which is why parity holds over the whole
+generated domain even though it does not hold in general.
+
+Removing the restriction also paid for itself with a *second*, different divergence:
+a **zero-width body inside a repetition**. `(\B){0,}` on `""` reports group 1 as
+`(0, 0)` in Oregano and `-1, -1` in java, because java's loop node restores the
+capture groups of an iteration that consumed nothing while Oregano keeps the span it
+recorded — arguably the better answer, since the group did participate. Those patterns
+are skipped by name (`quantifiedAssertionGroup`) and pinned individually by a check
+that asserts both sides.
 
 Clause (5) is worth stating explicitly rather than treating as a nicety: a
 capture is written between its own entry and exit, so a correct rollback makes
@@ -303,14 +329,21 @@ violates it is Java/PCRE's *capture leak on quantifier backtracking*
 (5) is therefore the executable form of that design decision, and it would flag
 any future "bug-for-bug compatibility" patch that reintroduced the leak.
 
-**Domain.** As invariant 1 (same generator, including patterns where a capturing
-group sits inside a quantified subexpression — the region where Java's leak
-lives and where Oregano's rollback is load-bearing). For offset parity, the same
-generator minus quantified capturing groups.
+**Domain.** As invariant 1 — the same generator, including patterns where a
+capturing group sits inside a quantified subexpression, since offset parity now
+covers those too. Only quantified groups whose body is a zero-width assertion are
+excluded, for the reason given above.
 
-**Exclusions.** Inside a quantified capturing group the offsets legitimately
-differ from java (the leak), so offset parity stops at that boundary — the
-sanity clauses still apply there, and clause (5) is what rules the leak out.
+**Exclusions.** Two shapes differ from java, both documented:
+
+1. *Quantifier backtracking past a nested capture* — java's leak, three witnesses
+   above, owned by `docs/capture-semantics.md` and pinned there. The generator cannot
+   produce the shape, so it costs the property nothing, but a claim of offset parity
+   *in general* would be false and this document does not make one.
+2. *Zero-width body inside a repetition* — `(\B){0,}` on `""`; skipped by name and
+   pinned by a dedicated check that asserts both sides.
+
+Everything else is covered, quantified capturing groups included.
 Text-level parity is asserted separately by `RegexPropertyTests`
 (`genCaptureSafeRegex`) and offset-wise on wart-free fixed patterns by
 `StagedProgCaptureDifferentialTests`. `BacktrackVM` has no capture support at all
@@ -486,9 +519,9 @@ sweep is a refutation test, and Theorem 1 is the proof it shadows. Only
 `BacktrackingProgMatcher` (staged Prog) is compared to `CPSMatcher` (staged CPS);
 `BacktrackVM` is a third implementation over the same IR but is not compared here
 (it is, in invariant 1). Verdicts *are* compared against `java.util.regex` (the
-tie-break above); capture **slots** are not, because both engines are Oregano
-engines and share the deliberate divergence from Java's capture leak — comparing
-them to java there would assert the wart. Non-greedy `*?`/`+?`, bounded repetition, atomic/possessive groups (Avenue C
+tie-break above); capture **slots** are not compared there, because that corpus
+exists to tie the two engines' verdicts to an external oracle, and slot-level parity
+is invariant 2's job (1,000 generated cases plus the two documented divergences). Non-greedy `*?`/`+?`, bounded repetition, atomic/possessive groups (Avenue C
 in `docs/backoffs-completeness.md`) and the widened-regime avenues A/B are future
 work, not covered: they do not exist in the current router or parser. Nothing
 here measures performance — "Backoffs is complete on this regime" is a
@@ -497,8 +530,8 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (twenty-four tests in the five suites, 0 failures, 0 pending
-as of `1d296b9`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+take ~5–7 s of test time (twenty-five tests in the five suites, 0 failures, 0 pending
+as of `ea91be8`). Nothing is `pendingUntilFixed` any more: the three engine defects this
 unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
 this document lets a `VIOLATED` row become a `pass`.
 
@@ -515,7 +548,8 @@ this document lets a `VIOLATED` row become a `pass`.
 | 1i | search (`CPSMatcher.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 1j | prefix (`CPSMatcher.findPrefix`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
-| 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
+| 2b | capture-offset parity with java, quantified groups included | `EngineAgreementProperties` | 1,000 | **pass** |
+| 2c | the one divergence (`(\B){0,}` on `""`), both sides pinned | `EngineAgreementProperties` | 2 fixed cases | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear work, `visits(2n) ≤ 8·visits(n)` | `LinearScalingProperties` | 6 patterns × 4 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
@@ -563,7 +597,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 282 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 283 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
@@ -602,9 +636,9 @@ this verification effort:
   commented out).
 - **Java parity wholesale.** Agreement is asserted for *full-match verdicts* over
   a subset, and capture **text** over a capture-safe subset
-  (`RegexPropertyTests`). Java's capture-leak wart means offset-level parity
-  inside quantified groups is impossible by design — a divergence these suites
-  must not be "fixed" into hiding.
+  (`RegexPropertyTests`). Offset-level parity holds over the generated domain but not
+  in general: java's leak inside nested quantified captures is real (three witnesses
+  reproduced), and these suites must not be "fixed" into hiding it.
 - **Unicode.** The generator is ASCII. Surrogate pairs, `Pattern`'s
   `AllSet = [0, 0x1ffff]`, case folding (explicitly TODO in `Inst.matchRune`) and
   code points above the BMP are untested here.
