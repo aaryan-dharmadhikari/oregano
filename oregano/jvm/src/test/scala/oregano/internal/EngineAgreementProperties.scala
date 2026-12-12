@@ -346,6 +346,29 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     }
   }
 
+
+  /** A capture nested inside a capture that is itself inside a repetition -- `((a))+`.
+    *
+    * java is not a usable oracle for the *inner* span of that shape: when the repetition's final
+    * attempt fails, java leaves the inner group holding the span from the abandoned attempt, so it
+    * can report `(([abc]))+\H` on "cb" as group1=(0,1), group2=(1,2) -- an inner span outside its
+    * own parent. CI found that on temurin 17 (`EngineAgreementProperties` line 390). Excluded here
+    * rather than pinned, because the value java reports is not a rule we could implement: it is
+    * java's leftover state. Our spans stay inside their parent, which the well-formedness property
+    * in `CaptureSanityProperties` checks.
+    */
+  private def nestedCaptureInRep(p: Pattern): Boolean = {
+    def walk(p: Pattern, inRep: Boolean): Boolean = p match {
+      case Pattern.Lit(_) | Pattern.Class(_) | Pattern.Emp(_) => false
+      case Pattern.Cat(ps)                                   => ps.exists(walk(_, inRep))
+      case Pattern.Alt(l, r)                                 => walk(l, inRep) || walk(r, inRep)
+      case Pattern.Rep0(inner, _)                            => walk(inner, true)
+      case Pattern.Capture(_, inner) =>
+        (inRep && inner.isInstanceOf[Pattern.Capture]) || walk(inner, inRep)
+    }
+    walk(p, false)
+  }
+
   it should "report the same capture offsets as java.util.regex" in {
     // Invariant 2's differential half (JVM-only, because the oracle is java). Invariant
     // 2 proper asserts *well-formedness* of spans without java; this asserts the
@@ -359,6 +382,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       val jp = Try(JPattern.compile(re))
       val pr = InvariantGenerators.compileProg(re)
       if (jp.isSuccess && pr.isDefined && ambiguousCountedRep(re)) succeed
+      else if (jp.isSuccess && pr.isDefined && nestedCaptureInRep(pr.get._1.pattern)) succeed
       else if (jp.isSuccess && pr.isDefined) {
         val (parsed, _) = pr.get
         val ncap        = parsed.groupCount // java groups + 1 (includes group 0)

@@ -899,3 +899,12 @@ does not. The parity corpus therefore contains no non-ASCII input, and `AnchorPa
 *our* answer instead: a word character is `[A-Za-z0-9_]`, as in RE2, so `\b` does not match in
 `"é"` and `\B` does. This is the same class of limitation as the code-unit/code-point note in
 §7, but it is worth its own entry because the oracle is the thing that moves.
+
+### Nested captures inside a repetition: java's inner span is leftover state
+
+`(([abc]))+\H` on `"cb"`: java reports group 1 at `(0,1)` and group 2 at `(1,2)` -- the inner
+span lies *outside* its own parent's, because when the repetition's last attempt fails java leaves
+the inner group holding the span from the abandoned attempt. This engine keeps our spans inside
+their parent (`CaptureSanityProperties` asserts it), so the two cannot agree on that shape, and
+the capture-parity property test excludes patterns of the form "capture inside a capture inside a
+repetition" by inspecting the AST. Found on temurin 17 in CI, not locally.
