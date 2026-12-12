@@ -70,8 +70,12 @@ java unsets, and priority order under a counted repetition over a nullable body.
 - No Unicode coverage: the generator is ASCII, and case folding is still TODO in
   `Inst.matchRune`. Code-unit vs code-point behaviour is documented, not fixed.
 - No Scala Native run: no clang on the build box.
-- `matchesWithCaps` on the *staged* path can still run unbudgeted when a program contains a
-  zero-width assertion, because `RE2Machine` cannot lower `EMPTY_WIDTH`.
+- Capture queries are budgeted except for one structural case: a program containing a
+  zero-width assertion cannot be handed to the Pike VM (`EMPTY_WIDTH` is not lowerable), so
+  `matchesWithCaps` runs the CPS matcher with no budget. Measured (`CapsBudgetProbe`):
+  ordinary adversarial patterns stay under 2 ms flat at n = 16…32, and the one assertion
+  witness tried — `(\b|a{0,3})+b` — is flat to n=96 as well, so the case is a hole in the
+  argument rather than an observed blow-up.
 - No unexplained boundaries left: an earlier note claimed `(a|b)*c` overflowed at ~1M
   characters; that was a probe building its *pattern* from the input, so java compiled a
   million-character pattern. The staged matcher takes a 1 048 577-character input in 49 ms.

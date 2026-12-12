@@ -522,11 +522,19 @@ found a real bug: `split` had ignored java's rules about the leading empty piece
 trailing empty pieces, so `"ab".split("(?:a+)+b")` gave `["", ""]` where java gives `[]`
 and `"abc"` gave `["c"]` where java gives `["", "c"]`.
 
-**Capture hand-off.** `matchesWithCaps` is now budgeted as well: `RE2Machine` already
+**Capture hand-off, and its one hole.** `matchesWithCaps` is budgeted as well: `RE2Machine` already
 threaded a capture array per Pike-VM thread, so `matchesWithCaps` is the verdict search with
 the spans kept. `CaptureFallbackTests` forces the hand-off with a one-step budget and
 compares the spans to `java.util.regex` exactly on six patterns, plus asserts that forcing
 the hand-off never changes the answer.
+
+The hole is structural, not measured: a program containing a zero-width assertion cannot be
+lowered to the Pike VM, so that path runs the CPS matcher with no budget. `CapsBudgetProbe`
+says how much that costs today — `(a?){12}b`, `(a|a?)+c` and `(?:a+)+b` on
+`lit + "a"*n + "z"` are 0.08–1.9 ms flat at n = 16…32, and the assertion witness
+`(\b|a{0,3})+b` is 0.06–0.14 ms flat to n = 96. So the budget is missing where the argument
+needs it, and no witness has yet been found that makes it visible; that is a weaker claim
+than "unbudgeted and therefore unsafe", and it is the one the evidence supports.
 
 **Staged ReDoS.** The staged matcher inlines the backtracker, so the runtime step budgets
 did not reach it: `"(?:a+)+b".regex` grew 2.2 → 31.6 ms over n = 12…22 on inputs that
