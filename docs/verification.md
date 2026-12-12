@@ -1024,7 +1024,7 @@ and every known divergence is pinned by a test that fails if the pin stops being
 remaining items are features rather than finishing work, in the order I would take them:
 
 1. ~~**Lazy quantifiers.**~~ Done (§9.10): `Regex.Lazy`, `Pattern.Rep0.lazyQ`, `LOOP_LAZY`, and
-   `LazyParity`'s 1260 runtime + 315 staged comparisons, 1260 prefixes and 1260 full-match capture sets, plus `LazyModelCases`' 20,399 model-suggested
+   `LazyParity`'s 1260 runtime + 315 staged comparisons, 1260 prefixes and 1260 full-match capture sets, plus `LazyModelCases`' 61,209 model-suggested
    cases. `docs/lazy-quantifiers.md` keeps the design record.
 2. **`matchesWithCaps` when the linear engine cannot report spans.** §4b's budgeted fallback covers
    matching, not this one call; the measurement is in `CapsBudgetProbe` and the wording in §4b is
@@ -1079,8 +1079,8 @@ path.
 
 Kimi, Ergo and Hy4 were each asked for patterns most likely to expose a lazy implementation bug;
 their union was 58 patterns, of which Oregano can parse 56 (the two empty-alternative forms are a
-pre-existing parser limitation). `LazyModelCases` runs each on every input to length 5 over
-`{a,b,c}`, plus the exact cases the models proposed: **20,399 comparisons with no disagreement** on
+pre-existing parser limitation). `LazyModelCases` runs each on every input of length 0-6 over
+`{a,b,c}`, plus the exact cases the models proposed: **61,209 comparisons with no disagreement** on
 verdict, `find` extent and every capture span the oracle can be trusted with.
 
 One case needed the oracle rule rather than an engine change: `(a*?){2}b` on `"ab"` gives group 1
@@ -1102,7 +1102,7 @@ matcher all accepted the full match.
 The table now counts `LOOP` and `LOOP_LAZY`, and `ProgAnalysis` treats a lazy loop as the same
 two-edge CFG node for `loopSafety` / `successors`. `LoopLazyTableTests` pins the distinct ids and
 the three engines' verdicts on the witness; `LazyModelCases` now drives `Regex.runtimeEngine`
-rather than the JDK-backed `Regex.runtime`, and its 20,399 cases cover the full `matches` and
+rather than the JDK-backed `Regex.runtime`, and its 61,209 cases cover the full `matches` and
 `findFirstIn` paths as well as the two direct engines.
 
 The empty-width fallback is still the unbounded case. `^(a*?b*?)*?$` on `"aaabbb"` exceeds the

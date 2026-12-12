@@ -11,7 +11,7 @@ import oregano.Regex
 import scala.util.Try
 
 /** Adversarial lazy cases suggested by three independent model reviews, plus every string of
-  * length 0-5 over `{a,b,c}` for each suggested pattern, plus the exact inputs the models gave.
+  * length 0-6 over `{a,b,c}` for each suggested pattern, plus the exact inputs the models gave.
   *
   * They are separate from `LazyParity` because this is the corpus most likely to find a bug: nested
   * lazy quantifiers, captures on both sides of a lazy loop, alternations of different widths after
@@ -149,7 +149,7 @@ class LazyModelCases extends AnyFlatSpec with Matchers {
     def ofLen(n: Int): List[String] =
       if (n == 0) List("")
       else for (c <- alphabet; rest <- ofLen(n - 1)) yield c + rest
-    (0 to 5).toList.flatMap(ofLen)
+    (0 to 6).toList.flatMap(ofLen)
   }
 
   private def javaFind(re: String, in: String): Option[Array[Int]] = {
@@ -206,7 +206,7 @@ class LazyModelCases extends AnyFlatSpec with Matchers {
     }
     info(s"$compares model-suggested lazy cases agreed with java")
     info(s"patterns Oregano cannot parse: ${patterns.filterNot(re => Try(Pattern.compile(re)).isSuccess)}")
-    assert(compares > 19000, s"only $compares cases ran")
+    assert(compares > 50000, s"only $compares cases ran")
   }
 
   /** Whether group `g` sits inside a repetition (see docs/verification.md §9.7). */

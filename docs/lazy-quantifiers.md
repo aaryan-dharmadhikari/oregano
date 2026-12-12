@@ -3,7 +3,7 @@
 **Implemented.** `a*?`, `a+?`, `a??`, `a{2,3}?` parse and behave as java does, verified by
 `LazyParity`: 1260 runtime cases (every input of length 0-5 over `{a,b}` for twenty patterns,
 comparing verdicts, find extents and capture spans against `java.util.regex`, on both Oregano
-engines), 315 staged cases, and 1260 `findPrefixOf` plus 1260 full-match capture comparisons. `LazyModelCases` adds 20,399 cases from patterns proposed by Kimi,
+engines), 315 staged cases, and 1260 `findPrefixOf` plus 1260 full-match capture comparisons. `LazyModelCases` adds 61,209 cases from patterns proposed by Kimi,
 Ergo and Hy4, run over all inputs to length 5 over `{a,b,c}`; the one extra capture divergence it
 found is java's, not Oregano's, and is recorded in §9.12 of `verification.md`. This note is kept as
 the record of what the change touches and what the first three drafts of it got wrong; the sections
@@ -46,7 +46,7 @@ below were the plan, and are now the design.
   lazy loop shared slot 0 and an inner lazy loop could make the outer one take its exit at the
   same position: `(a*?b*?)*?b` on `"aaabbb"` was false in `BacktrackVM` and true in java and the
   Pike VM. The table now counts both opcodes; `LoopLazyTableTests` pins it and `LazyModelCases`
-  (20,399 cases) now exercises `Regex.runtimeEngine` rather than the JDK-backed `Regex.runtime`.
+  (61,209 cases) now exercises `Regex.runtimeEngine` rather than the JDK-backed `Regex.runtime`.
 
 ## What laziness is
 
