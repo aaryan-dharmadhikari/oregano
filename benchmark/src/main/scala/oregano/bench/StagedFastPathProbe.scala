@@ -23,7 +23,14 @@ object StagedFastPathProbe {
       */
     def survivesA(len: Int): Boolean =
       try { ("ab" * (len / 2) + "c").regex.matches("ab" * (len / 2) + "c"); true }
-      catch { case _: StackOverflowError => false }
+      catch {
+        case e: StackOverflowError =>
+          if (len >= (1 << 20) && args.nonEmpty) {
+            println(s"overflow at len=$len, first frames:")
+            e.getStackTrace.take(6).foreach(f => println("  " + f))
+          }
+          false
+      }
 
     var lo = 1024
     var hi = 1 << 20
