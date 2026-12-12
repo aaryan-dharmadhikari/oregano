@@ -469,9 +469,12 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
               val parent     = parents.getOrElse(i, 0)
               val (ps, pe)   = if (parent == i) (-1, -1) else javaSpan(parent)
               val javaIsSane = i == 0 || js == -1 || (ps != -1 && js >= ps && je <= pe)
-              // a group inside a repetition that we report unset: java may still hold a span from
-              // an abandoned iteration, which is not a rule to implement
-              val javaUsable = javaIsSane && !(os == -1 && inRep.contains(i))
+              // A group *inside* a repetition is not compared to java at all: java keeps the span
+              // from an iteration it may then abandon or supersede. `([c]?([ab])*)+` over "bca" is
+              // the witness -- java reports group 2 as "b", python's re and this engine both say
+              // "a", the last iteration. Only the verdict and the non-nested groups are compared;
+              // `CaptureSanityProperties` covers well-formedness for every group.
+              val javaUsable = javaIsSane
               if (js == -1 && os != -1) {
                 // The one documented divergence, stated per group instead of by
                 // skipping whole patterns: java unsets the groups of a repetition
@@ -484,7 +487,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
                 withClue(s"slot $i: java unset, Oregano ($os, $oe)\n") {
                   os shouldBe oe
                 }
-              } else if (javaUsable) {
+              } else if (javaUsable && !inRep.contains(i)) {
                 (os, oe) shouldBe (js, je)
               } else {
                 if (os != -1) { os should be <= oe; () }

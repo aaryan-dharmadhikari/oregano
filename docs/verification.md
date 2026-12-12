@@ -947,3 +947,13 @@ pins the case with all three answers asserted, java's included, so a JDK change 
 This one is worth naming because it was mistaken for a regression: it appeared on the run where an
 unrelated `isLinearlySearchable` change was in the tree, and the change was dropped on the strength
 of one green re-run. It reproduces on a clean tree.
+
+### A group inside a repetition: java's span is not an oracle
+
+`([c]?([ab])*)+` over `"bca"`: java reports group 2 as `"b"`, python's `re` and this engine both
+say `"a"` -- the last iteration, which is what the pattern means. Three witnesses now
+(`(([abc]))+\H`, `([\u0000]*)(([bc]))*[\u0000-c]`, `([c]?([ab])*)+`), all java retaining an inner
+span from an iteration it then abandoned or superseded, so the capture-parity property no longer
+compares the span of a group *inside* a repetition to java at all. Verdicts, group 0 and
+non-nested groups are still compared, and `CaptureSanityProperties` covers well-formedness for
+every group.
