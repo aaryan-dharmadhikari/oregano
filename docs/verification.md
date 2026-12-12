@@ -520,6 +520,25 @@ matcher becomes a call into `Regex.runtimeEngine`, which runs the budgeted `Back
 The same inputs are then flat at 1.6–6 ms. A one-character alternation (`(a|b)`) is fixed
 width and stays staged.
 
+**Staged stack depth, unresolved.** `(a|b)*c` is staged (a one-character alternation is
+fixed width, so `isLinearlySearchable` accepts it) and its loop is the *recursive*
+continuation path — one frame per iteration. Measured with
+`benchmark/.../StagedFastPathProbe.scala`:
+
+- called through a by-name function value, `"(a|b)*c"` on `"ab" * 8192 + "c"` overflowed
+  the stack;
+- called directly, a bisection of the same expression survives to n ≈ 1,047,553 and fails
+  at 1,048,576.
+
+Both are real observations and they disagree about the limit, so the trigger is not input
+length alone — most plausibly frame size at the call site (the by-name wrapper) rather
+than recursion depth. Not diagnosed, not fixed: it is recorded here because a stack
+overflow on a common pattern is worth knowing about, and because the two designs that
+would fix it (widen the Backoffs fast path to fixed-width one-character alternations, or
+delegate those loops to the explicit-stack runtime matcher) each need the bench to choose
+between them. On the same input the staged path costs 0.56 ms against the runtime
+matcher's 4.01 ms, so the fast path is worth keeping if it can be made stack-safe.
+
 **Staged code size.** The staged matcher threads its continuation by splicing, so an
 `ALT` duplicates the continuation into both branches and the generated code is exponential
 in the number of alternations along a path. `(a?){12}b` is twelve nested alternations: it
