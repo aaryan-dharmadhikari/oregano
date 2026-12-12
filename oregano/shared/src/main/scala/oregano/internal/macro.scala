@@ -115,7 +115,8 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                     def findFirstIn(source: CharSequence): Option[String] = {
                         // no start position can work if the input cannot hold the pattern
                         if (!pf.mayContainMatch(source)) return None
-                        if (!$linearScanE) return $runtimeFindFirstE(source)
+                        if (!$linearScanE) $runtimeFindFirstE(source)
+                        else {
                         val len = source.length
                         var pos = 0
                         // `<=`, not `<`: java's `find` also tries the position *after* the last
@@ -127,11 +128,13 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                             pos += 1
                         }
                         None
+                        }
                     }
 
                     def split(toSplit: CharSequence): Array[String] = {
                         if (!pf.mayContainMatch(toSplit)) return Array(toSplit.toString)
-                        if (!$linearScanE) return $runtimeSplitE(toSplit)
+                        if (!$linearScanE) $runtimeSplitE(toSplit)
+                        else {
                         val result = scala.collection.mutable.ArrayBuffer.empty[String]
                         val len = toSplit.length
                         var pos = 0
@@ -162,6 +165,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                             // leave the array empty
                             while (result.nonEmpty && result.last.isEmpty) { result.remove(result.length - 1); () }
                             result.toArray
+                        }
                         }
                     }
 

@@ -558,7 +558,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       withClue(s"regex='$re' input='$in' (findPrefixOf)\n") { r.findPrefixOf(in) shouldBe prefix }
 
       val first = Try { val m = jp.matcher(in); if (m.find()) Some(m.group(0)) else None }.getOrElse(None)
-      withClue(s"regex='$re' input='$in' (findFirstIn)\n") { r.findFirstIn(in) shouldBe first }
+      withClue(s"regex='$re' input='$in' (findFirstIn)\n") { r.findFirstIn(in) shouldBe first; () }
     }
 
     // alternation that completes on a prefix — the shape RE2Machine gets wrong (§1.1)

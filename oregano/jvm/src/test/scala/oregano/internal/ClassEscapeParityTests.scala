@@ -71,6 +71,7 @@ class ClassEscapeParityTests extends AnyFlatSpec {
     }
     withClue(s"we accept '$re', but java rejects it: ") {
       Try(Pattern.compile(re)).isSuccess shouldBe false
+      ()
     }
   }
 
@@ -83,6 +84,7 @@ class ClassEscapeParityTests extends AnyFlatSpec {
     }
     withClue(s"we now accept '$re' -- move it out of the exclusion list: ") {
       Try(Pattern.compile(re)).isSuccess shouldBe false
+      ()
     }
   }
 

@@ -152,7 +152,7 @@ class CaptureSanityProperties extends AnyFlatSpec with ScalaCheckPropertyChecks 
               val valid = (s == -1 && e == -1) || (0 <= s && s <= e && e <= in.length)
               withClue(s"span ($s, $e) outside [0, ${in.length}]\n") { valid shouldBe true }
             }
-            if (matched) spans.head shouldBe ((0, in.length))
+            if (matched) { spans.head shouldBe ((0, in.length)); () }
           } else {
             // `numCap == 0` means the program has no capture slots at all
             matched shouldBe matched

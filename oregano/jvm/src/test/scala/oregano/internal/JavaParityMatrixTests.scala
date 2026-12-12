@@ -418,9 +418,11 @@ class JavaParityMatrixTests extends AnyFlatSpec {
             for (c <- r.cases)
                 info(s"    `${c.pattern}` ours=${c.ours} java=${c.java} ${c.agreed}/${c.compared}")
 
-            if (r.verdict == Diverges || r.verdict == OursOnly)
+            if (r.verdict == Diverges || r.verdict == OursOnly) {
                 assert(knownDivergences.contains(r.family),
                     s"family '${r.family}' is ${r.verdict} but is not in knownDivergences: ${r.firstDivergence}")
+                ()
+            }
         }
     }
 

@@ -52,6 +52,7 @@ class ProgAnalysisTests extends AnyFlatSpec with ScalaCheckPropertyChecks {
         case Pattern.Alt(left, right)   => nullable(left) || nullable(right)
         case Pattern.Rep0(_, _)         => true
         case Pattern.Capture(_, inner)  => nullable(inner)
+        case Pattern.Emp(_)             => true // a zero-width assertion consumes nothing
     }
 
     /** Nullability of the body of every `Rep0` node, in AST order. One `Rep0` compiles to
@@ -62,6 +63,7 @@ class ProgAnalysisTests extends AnyFlatSpec with ScalaCheckPropertyChecks {
         case Pattern.Alt(left, right)          => rep0BodyNullability(left) ++ rep0BodyNullability(right)
         case Pattern.Rep0(inner, _)            => nullable(inner) :: rep0BodyNullability(inner)
         case Pattern.Capture(_, inner)         => rep0BodyNullability(inner)
+        case Pattern.Emp(_)                    => Nil
     }
 
     private def assertCovered(re: String): List[LoopFinding] = {

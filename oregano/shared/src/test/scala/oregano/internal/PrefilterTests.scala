@@ -74,7 +74,7 @@ class PrefilterTests extends AnyFlatSpec {
       val p   = Prefilter.of(pr.pattern)
       val hit = CPSMatcher.matches(pr.pattern, pr.groupCount, in)
       withClue(s"$re on '$in' matched=$hit but prefilter said no\n") {
-        if (hit) p.mayFullMatch(in) shouldBe true
+        if (hit) { p.mayFullMatch(in) shouldBe true; () }
       }
     }
   }

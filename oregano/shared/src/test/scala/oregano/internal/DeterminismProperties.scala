@@ -91,7 +91,6 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
       val compiled = InvariantGenerators.compileProg(re)
       whenever(compiled.isDefined && !hasEmptyWidth(compiled.get._2)) {
         val (pr, prog) = compiled.get
-        val machine = RE2Machine(prog)
 
         def once(): (Boolean, Option[List[Int]], Boolean, Either[String, Boolean]) =
           (
