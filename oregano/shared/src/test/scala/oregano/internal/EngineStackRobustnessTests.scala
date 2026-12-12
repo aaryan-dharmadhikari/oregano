@@ -66,4 +66,18 @@ class EngineStackRobustnessTests extends AnyFlatSpec {
     withClue("Prog must match \"a\"*1e6: ") { survives(prog, n) shouldBe true }
     withClue("CPS is expected to overflow on \"a\"*1e6: ") { survives(cps, n) shouldBe false }
   }
+
+  it should "match a long one-character alternation loop without recursion" in {
+    // `(a|b)*c` used to take the recursive continuation path -- a stack frame per
+    // iteration -- and overflowed around 8k iterations (docs/verification.md). A
+    // single-rune alternation is fixed width and unambiguous, which is exactly the
+    // Backoffs soundness condition (Theorem 1), so it now takes the iterative scan.
+    val m = StagedMatchers.stagedProg("(a|b)*c")
+    val n = 16384
+    val in = "ab" * (n / 2) + "c"
+    withClue(s"(a|b)*c on $n characters: ") {
+      survives(m, n) shouldBe true
+      m(in) shouldBe true
+    }
+  }
 }

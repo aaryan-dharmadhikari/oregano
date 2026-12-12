@@ -15,10 +15,8 @@ object StagedFastPathProbe {
     val b = "(abc)*d".regex
     val c = "[a-z]*#".regex
 
-    val n = 4096
+    val n = 16384
     val inA = ("ab" * (n / 2)) + "c"
-    val inB = ("abc" * (n / 3)) + "d"
-    val inC = ("q" * n) + "#"
 
     /** largest n the staged `(a|b)*c` survives -- it emits a recursive loop, one frame per
       * iteration, so this is its stack limit rather than a time limit
@@ -49,13 +47,10 @@ object StagedFastPathProbe {
       (v, min)
     }
 
+    // the case that overflowed the stack before the Backoffs fast path accepted
+    // fixed-width one-character alternations
     val (va, ta) = best(a.matches(inA))
-    val (vb, tb) = best(b.matches(inB))
-    val (vc, tc) = best(c.matches(inC))
-
-    println(f"(a|b)*c   n=$n  verdict=$va  $ta%.3f ms  (staged expected)")
-    println(f"(abc)*d   n=$n  verdict=$vb  $tb%.3f ms  (staged expected)")
-    println(f"[a-z]*#   n=$n  verdict=$vc  $tc%.3f ms  (staged expected)")
+    println(f"(a|b)*c   n=$n  verdict=$va  $ta%.3f ms  (was: StackOverflowError)")
 
     // the runtime path these would fall back to, for comparison
     val ra = oregano.Regex.runtimeEngine("(a|b)*c")

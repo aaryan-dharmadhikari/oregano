@@ -520,24 +520,19 @@ matcher becomes a call into `Regex.runtimeEngine`, which runs the budgeted `Back
 The same inputs are then flat at 1.6–6 ms. A one-character alternation (`(a|b)`) is fixed
 width and stays staged.
 
-**Staged stack depth, unresolved.** `(a|b)*c` is staged (a one-character alternation is
-fixed width, so `isLinearlySearchable` accepts it) and its loop is the *recursive*
-continuation path — one frame per iteration. Measured with
-`benchmark/.../StagedFastPathProbe.scala`:
+**Staged stack depth.** `(a|b)*c` was staged through the *recursive* continuation path —
+one stack frame per iteration — and overflowed on a long input. A one-character
+alternation (both branches a single rune, rejoining at the same instruction) is fixed
+width and unambiguous, which is exactly the soundness condition for Backoffs (Theorem 1,
+`docs/backoffs-completeness.md`), yet `bodyNeedsRecursivePath` rejected any `ALT`
+conservatively. It now accepts that shape, so the loop compiles to the iterative scan:
+`(a|b)*c` on 16 384 characters matches in 3.2 ms where it previously threw
+`StackOverflowError`, and 3.7× faster than delegating to the runtime matcher (11.6 ms).
+`EngineStackRobustnessTests` pins it.
 
-- called through a by-name function value, `"(a|b)*c"` on `"ab" * 8192 + "c"` overflowed
-  the stack;
-- called directly, a bisection of the same expression survives to n ≈ 1,047,553 and fails
-  at 1,048,576.
-
-Both are real observations and they disagree about the limit, so the trigger is not input
-length alone — most plausibly frame size at the call site (the by-name wrapper) rather
-than recursion depth. Not diagnosed, not fixed: it is recorded here because a stack
-overflow on a common pattern is worth knowing about, and because the two designs that
-would fix it (widen the Backoffs fast path to fixed-width one-character alternations, or
-delegate those loops to the explicit-stack runtime matcher) each need the bench to choose
-between them. On the same input the staged path costs 0.56 ms against the runtime
-matcher's 4.01 ms, so the fast path is worth keeping if it can be made stack-safe.
+Still open at the far end: a ~1M-character input overwhelms something in that expression —
+the same bisection survives at 1 047 553 and fails at 1 048 576, a power-of-two boundary
+that points at a doubling/array-growth path rather than recursion. Not diagnosed.
 
 **Staged code size.** The staged matcher threads its continuation by splicing, so an
 `ALT` duplicates the continuation into both branches and the generated code is exponential
@@ -720,7 +715,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 303 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 304 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

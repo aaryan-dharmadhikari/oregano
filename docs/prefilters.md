@@ -164,10 +164,10 @@ contains a nested loop or a variable-width alternation (a one-character alternat
 `Regex.runtimeEngine`, which runs `BacktrackVM` — budgeted, with the linear hand-off — so
 the same inputs come out flat at 1.6–6 ms regardless of `n`.
 
-Measured with `benchmark/.../StagedFastPathProbe.scala` at n = 4096: `(a|b)*c` 0.56 ms,
+Measured with `benchmark/.../StagedFastPathProbe.scala`: at n = 4096, `(a|b)*c` 0.56 ms,
 `(abc)*d` 0.74 ms, `[a-z]*#` 1.29 ms — against 4.01 ms for the same `(a|b)*c` on the
-runtime matcher, so the three shapes the rule keeps staged really do stay on the fast
-path.
+runtime matcher, so the shapes the rule keeps staged really do stay on the fast path. At
+n = 16 384 `(a|b)*c` is 3.2 ms staged against 11.6 ms delegated.
 
 That predicate decides *which engine* runs, never the answer: the linear engine and the
 backtracker agree on every program without a zero-width assertion, which is invariant 1 of

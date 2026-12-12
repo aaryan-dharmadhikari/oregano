@@ -45,6 +45,19 @@ private object BacktrackingProgMatcher {
       * fact handle; unknown ops also fall through to "unsafe", since the recursive
       * path is always correct and Backoffs is only an optimisation.
       */
+    /** Both branches of the ALT at `altPc` are a single rune leading to the same
+      * instruction: `(a|b)`, `[ab]`-by-alternation, `(\d|_)`. Width 1 either way.
+      */
+    private def isSingleRuneAlt(prog: Prog, altPc: Int): Boolean = {
+        val alt = prog.getInst(altPc)
+        val l   = prog.getInst(alt.out)
+        val r   = prog.getInst(alt.arg)
+        def single(i: Inst): Boolean =
+            i.op == InstOp.RUNE || i.op == InstOp.RUNE1 ||
+            i.op == InstOp.RUNE_ANY || i.op == InstOp.RUNE_ANY_NOT_NL
+        single(l) && single(r) && l.out == r.out
+    }
+
     private def bodyNeedsRecursivePath(prog: Prog, start: Int, end: Int): Boolean = {
         val seen = scala.collection.mutable.Set.empty[Int]
         def go(pc: Int): Boolean =
@@ -53,6 +66,15 @@ private object BacktrackingProgMatcher {
                 seen += pc
                 val inst = prog.getInst(pc)
                 inst.op match
+                    // A one-character alternation -- both branches a single rune, rejoining
+                    // at the same instruction -- is fixed width (1) and, for disjoint
+                    // branches, unambiguous. Theorem 1 (`docs/backoffs-completeness.md`)
+                    // says exactly that pair is the soundness condition for Backoffs, so
+                    // this can take the fast path instead of the recursive loop the
+                    // conservative rule would give it (which costs a stack frame per
+                    // iteration: `(a|b)*c` overflowed around 8k iterations, see
+                    // docs/verification.md).
+                    case InstOp.ALT if isSingleRuneAlt(prog, pc) => go(prog.getInst(pc).out)
                     case InstOp.ALT | InstOp.LOOP => true
                     // fixed-width, deterministic, single successor: safe to summarise
                     case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY
@@ -94,16 +116,7 @@ private object BacktrackingProgMatcher {
                             seen += p
                             prog.getInst(p).op match
                                 case InstOp.LOOP => false
-                                case InstOp.ALT  =>
-                                    // one-character alternation: both branches are a single
-                                    // rune and rejoin at the same instruction
-                                    val altInst = prog.getInst(p)
-                                    val l = prog.getInst(altInst.out)
-                                    val r = prog.getInst(altInst.arg)
-                                    val single = (i: Inst) =>
-                                        i.op == InstOp.RUNE || i.op == InstOp.RUNE1 ||
-                                        i.op == InstOp.RUNE_ANY || i.op == InstOp.RUNE_ANY_NOT_NL
-                                    single(l) && single(r) && l.out == r.out
+                                case InstOp.ALT  => isSingleRuneAlt(prog, p)
                                 case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL
                                    | InstOp.CAPTURE | InstOp.NOP | InstOp.EMPTY_WIDTH => body(prog.getInst(p).out)
                                 case InstOp.MATCH | InstOp.FAIL => true
