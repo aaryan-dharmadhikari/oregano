@@ -9,17 +9,31 @@ done in one pass instead of rediscovered.
 
 A quantifier picks how much to consume. Greedy takes as much as it can and gives back on failure;
 lazy takes as little and takes more on failure. It changes which *alternatives are tried first*, so
-it changes the answer whenever more than one split can satisfy the rest of the pattern:
+it changes the answer whenever more than one split satisfies the rest of the pattern.
+
+Measured, not assumed -- `java.util.regex` on JDK 21, `find` unless stated:
 
 | pattern | input | greedy | lazy |
 |---|---|---|---|
-| `a+` | `aaa` | `aaa` | `aaa` (both must consume) |
-| `a+?` (with `matches`) | `aaa` | `aaa` | `aaa` (same: full match forced) |
-| `a*?b` in `find` | `aaab` | match at 0..4 | match at 3..4 |
-| `(a+)+?` captures | `aaa` | group 1 = `aaa` | group 1 = `a` |
+| `a*` / `a*?` | `aaa` | `(0,3)` `"aaa"` | `(0,0)` `""` |
+| `a?` / `a??` | `aaa` | `(0,1)` `"a"` | `(0,0)` `""` |
+| `a{2,3}` / `a{2,3}?` | `aaaa` | `(0,3)` `"aaa"` | `(0,2)` `"aa"` |
+| `a*b` / `a*?b` | `aaab` | `(0,4)` `"aaab"` | `(0,4)` `"aaab"` |
+| `(a+)+?` | `aaa` | -- | `(0,3)`, group 1 `"aaa"` |
 
-For `matches` the difference usually shows up in captures and in *which* alternative satisfied an
-overall match; for `find` it changes the extent of the leftmost match, which is the visible one.
+Three things that table teaches, all of which caught a wrong assumption while writing this note:
+
+- **Laziness does not move the start position.** `a*?b` on `"aaab"` still finds at 0: the attempt
+  begins at 0, and `b` forces `a*?` to expand until it matches. Greedy and lazy agree here.
+- **`matches` verdicts are usually identical.** `a*?` on `"aaa"` matches, because `matches` has to
+  consume the whole input either way. A differential that compares only verdicts would pass against
+  a completely wrong implementation.
+- **A greedy part can swallow the difference.** `(a+)+?` on `"aaa"` reports group 1 `"aaa"`, because
+  only the *outer* `+` is lazy and the inner `a+` takes everything in its single iteration. To see a
+  split, both parts have to be lazy: `(a+?)(a+?)` finds `(0,2)`.
+
+So the visible evidence of laziness is match *extent* and capture spans, which is what the suites
+below compare.
 
 ## Why it is not a parser flag
 
@@ -53,8 +67,8 @@ alternative first", and every engine decides order for itself:
 Written before the implementation, in this order, so each engine is pinned as it is changed:
 
 - **`LazyParity`** (JVM): pattern corpus × every input of length 0-5 over `{a,b}`; compare
-  `matches`, `findPrefixOf`, `findFirstIn`, `split` and capture spans to `java.util.regex`.
-  Laziness shows up most in `findFirstIn` extents, so that comparison is the point.
+  `matches`, `findPrefixOf`, `findFirstIn`, `split` and capture spans to `java.util.regex`. Verdicts
+  alone prove nothing (see the table above); the `findFirstIn` extent and the spans are the test.
 - **`LazyAgreement`** (shared): the three engines agree with each other on the same corpus, without
   java — the invariant-1 style check, which must hold on JS and Native too.
 - **`LazyBackoffs`**: `isLinearlySearchable` is false for every corpus pattern containing `?` after a
