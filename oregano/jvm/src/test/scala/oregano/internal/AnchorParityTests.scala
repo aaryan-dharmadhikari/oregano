@@ -139,4 +139,15 @@ class AnchorParityTests extends AnyFlatSpec {
     b.vmFind(eacc) shouldBe true
     b.cpsFind(eacc) shouldBe true
   }
+
+  it should "match (\\A|z){2} against 'z', where java does not" in {
+    // java hoists `Begin` out of the quantified group and then rejects the match; RE2 semantics
+    // (and python3's re) fill the two iterations as `\\A` then `z`, which is what we do. Pinned
+    // rather than excluded silently: this divergence was once mistaken for a regression caused
+    // by an unrelated change, because it only appeared under a fresh ScalaCheck seed.
+    val e = new Engines("(\\A|z){2}")
+    e.vmMatches("z") shouldBe true
+    e.cpsMatches("z") shouldBe true
+    e.jMatches("z") shouldBe false // java's answer, asserted so a JDK change is noticed
+  }
 }

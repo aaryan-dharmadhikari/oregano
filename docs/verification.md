@@ -935,3 +935,15 @@ Two faults, both in the same short function:
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
 JVM 320 / JS 126 are green.
+
+### java hoists anchors out of quantified groups
+
+`(\A|z){2}` over `"z"`: java says no match, this engine and `python3 -c "re.fullmatch(...)"`
+both match (`\A` fills the first iteration, `z` the second). java hoists `Begin` out of the group
+and then rejects the combination. It is the same category as `\b` on `"é"` -- java-specific anchor
+semantics -- so the parity property excludes an assertion inside a repetition and `AnchorParityTests`
+pins the case with all three answers asserted, java's included, so a JDK change is noticed.
+
+This one is worth naming because it was mistaken for a regression: it appeared on the run where an
+unrelated `isLinearlySearchable` change was in the tree, and the change was dropped on the strength
+of one green re-run. It reproduces on a clean tree.
