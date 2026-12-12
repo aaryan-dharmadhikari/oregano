@@ -101,7 +101,9 @@ object Regex {
 
         def unapplySeq(input: CharSequence): Option[List[String]] =
             matchesWithCaps(input).map { caps =>
-                (0 until caps.length / 2).toList.map { i =>
+                // a Scala extractor binds the *groups*, not the whole match, so group 0
+                // is dropped -- same as `scala.util.matching.Regex.unapplySeq`
+                (1 until caps.length / 2).toList.map { i =>
                     val st = caps(2 * i); val en = caps(2 * i + 1)
                     // an unset group is `null`, as in `java.util.regex`'s own unapplySeq
                     if (st < 0 || en < 0) null.asInstanceOf[String] else input.subSequence(st, en).toString

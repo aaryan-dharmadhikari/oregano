@@ -75,8 +75,9 @@ class RuntimeEngineTests extends AnyFlatSpec {
       val rt = Regex.runtimeEngine(re)
       inputs.foreach { in =>
         val m = j(re).matcher(in)
+        // groups only: a Scala extractor does not bind group 0
         val expected: Option[List[String]] =
-          if (m.matches()) Some((0 to m.groupCount).toList.map(i =>
+          if (m.matches()) Some((1 to m.groupCount).toList.map(i =>
             if (m.start(i) < 0) null.asInstanceOf[String] else in.substring(m.start(i), m.end(i))))
           else None
         val got = rt.unapplySeq(in)

@@ -497,6 +497,17 @@ per property compare against `java.util.regex`.
 1,574 ms → 1.6 ms; the staged path lands at 0.03–0.05 ms for all five pathological
 patterns, independent of n.
 
+**The staged API beyond `matches`.** `findPrefixOf` / `findFirstIn` / `split` /
+`unapplySeq` are hand-written in `macro.scala` and had no differential test; `matches` was
+covered by the generated property test. `StagedApiTests` compares all four to
+`java.util.regex`. Two defects fell out:
+
+- staged `split` kept trailing empty pieces, so `"[a-c]*".split("a")` gave `[""]` where
+  java gives `[]`;
+- staged `unapplySeq` and `runtimeEngine.unapplySeq` disagreed about group 0 — a Scala
+  extractor binds the *groups*, so group 0 must be dropped, which the staged one did and
+  the runtime engine did not.
+
 **The runtime engine's search methods.** `Regex.runtimeEngine` is what a non-stageable
 program becomes, so its `findPrefixOf`/`findFirstIn`/`split`/`unapplySeq` are checked
 against `java.util.regex` directly (`RuntimeEngineTests`, 7 patterns × 14 inputs). That
@@ -715,7 +726,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 304 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 308 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

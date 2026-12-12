@@ -125,18 +125,29 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                         // java splits the empty input into one empty field, whatever the pattern.
                         if (len == 0) return Array("")
 
+                        var any = false
                         while (pos < len) {
                             val matchEnd = $backtrackingPrefixFinderExpr(pos, toSplit)
                             if (matchEnd != -1) {
-                                result += toSplit.subSequence(lastEnd, pos).toString
+                                any = true
+                                // java keeps a leading empty piece after a positive-width
+                                // match at 0, but not after a zero-width one
+                                if (!(result.isEmpty && pos == 0 && matchEnd == 0))
+                                    result += toSplit.subSequence(lastEnd, pos).toString
                                 lastEnd = matchEnd
                                 pos = if matchEnd == pos then pos + 1 else matchEnd
                             }
                             else pos += 1
                         }
 
-                        if (lastEnd != len) result += toSplit.subSequence(lastEnd, len).toString
-                        result.toArray
+                        if (!any) Array(toSplit.toString)
+                        else {
+                            result += toSplit.subSequence(lastEnd, len).toString
+                            // and java drops trailing empty pieces (limit 0), which can
+                            // leave the array empty
+                            while (result.nonEmpty && result.last.isEmpty) result.remove(result.length - 1)
+                            result.toArray
+                        }
                     }
 
                     def unapplySeq(input: CharSequence): Option[List[String]] = {
