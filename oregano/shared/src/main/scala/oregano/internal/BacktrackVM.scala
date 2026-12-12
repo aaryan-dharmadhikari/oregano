@@ -191,9 +191,12 @@ object BacktrackVM {
                     val id = loopId(pc)
                     if (loopEntry(id) == pos) pc = inst.arg
                     else {
-                        val saved = loopEntry(id)
                         loopEntry(id) = pos
-                        push(inst.out, pos, id, saved)      // body alternative (restores loopEntry)
+                        // The body alternative must come back to *this* position's marker, not
+                        // to the previous one: if the body matches empty, the guard above has to
+                        // see entry == pos and force the exit. Restoring the older value here
+                        // re-enters the empty body forever (`^(a*?)*?b$` on "ab").
+                        push(inst.out, pos, id, pos)        // body alternative
                         pc = inst.arg                       // lazily take the exit
                     }
             }

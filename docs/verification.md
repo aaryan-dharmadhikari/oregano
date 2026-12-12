@@ -1105,7 +1105,10 @@ the three engines' verdicts on the witness; `LazyModelCases` now drives `Regex.r
 rather than the JDK-backed `Regex.runtime`, and its 61,209 cases cover the full `matches` and
 `findFirstIn` paths as well as the two direct engines.
 
-The empty-width fallback is still the unbounded case. `^(a*?b*?)*?$` on `"aaabbb"` exceeds the
-backtracking budget, and because `EMPTY_WIDTH` cannot lower to the Pike VM the fallback runs the
-backtracker unbudgeted; it is a known limitation, not a test. The two cheap anchor cases that do
-finish (`^a*?b$`, `^a*?$`) are pinned in `LoopLazyTableTests`.
+A second lazy-loop defect was then found in the backtracking alternative itself. Taking the lazy
+body alternative restored the *previous* `loopEntry`, so a body that returned empty did not trip
+the `entry == pos` guard and was entered again indefinitely. `^(a*?)*?b$` on `"ab"` (java: true)
+did not finish, and `^(a*?b*?)*?$` on `"aaabbb"` reached the unbudgeted empty-width fallback.
+The body alternative now restores the entry to the position it is being re-entered at, so an empty
+body forces the exit. Both cases are pinned in `LoopLazyTableTests` and finish. The empty-width
+fallback is still unbudgeted by construction, but these two cases no longer depend on it.

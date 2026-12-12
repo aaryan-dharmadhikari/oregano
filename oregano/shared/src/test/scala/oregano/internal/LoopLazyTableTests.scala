@@ -51,7 +51,10 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
   it should "match lazy loops under anchors, where the Pike VM cannot lower" in {
     List(
       ("^a*?b$", "aaab"),
-      ("^a*?$", "aaa")
+      ("^a*?$", "aaa"),
+      ("^(a*?)*?b$", "ab"),
+      ("^(a*?)*?b$", "aaab"),
+      ("^(a*?b*?)*?$", "aaabbb")
     ).foreach { case (re, in) =>
       val prog = progOf(re)
       withClue(s"backtracker /$re/ on '$in': ") {

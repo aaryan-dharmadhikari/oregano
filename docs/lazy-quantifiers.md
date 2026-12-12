@@ -47,6 +47,11 @@ below were the plan, and are now the design.
   same position: `(a*?b*?)*?b` on `"aaabbb"` was false in `BacktrackVM` and true in java and the
   Pike VM. The table now counts both opcodes; `LoopLazyTableTests` pins it and `LazyModelCases`
   (61,209 cases) now exercises `Regex.runtimeEngine` rather than the JDK-backed `Regex.runtime`.
+- **The lazy body alternative must restore the current position's loop entry.** Restoring the
+  previous value made an empty body re-enter forever: `^(a*?)*?b$` on `"ab"` hung while java
+  matched. The alternative now restores `loopEntry(id) = pos`, so the empty-body guard forces the
+  exit. This also makes the anchored nested case `^(a*?b*?)*?$` on `"aaabbb"` finish; both are in
+  `LoopLazyTableTests`.
 
 ## What laziness is
 
