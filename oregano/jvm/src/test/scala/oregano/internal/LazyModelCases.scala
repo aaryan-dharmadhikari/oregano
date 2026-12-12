@@ -164,11 +164,12 @@ class LazyModelCases extends AnyFlatSpec with Matchers {
     allCases.distinct.filter { case (re, _) => Try(Pattern.compile(re)).isSuccess }.foreach { case (re, in) =>
       val pr = Pattern.compile(re)
       val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+      val rt = Regex.runtimeEngine(re)
       val jm = java.util.regex.Pattern.compile(re).matcher(in)
       withClue(s"/$re/ on '$in': ") {
-        Regex.runtime(re).matches(in) shouldBe jm.matches()
+        rt.matches(in) shouldBe jm.matches()
         val expected = javaFind(re, in)
-        Regex.runtime(re).findFirstIn(in) shouldBe expected.map(s => in.substring(s(0), s(1)))
+        rt.findFirstIn(in) shouldBe expected.map(s => in.substring(s(0), s(1)))
 
         val paths = List(
           "re2" -> CPSMatcher.re2FindCaps(prog, in, 0).flatten,

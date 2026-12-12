@@ -1,0 +1,57 @@
+/*
+ * Copyright 2024 Oregano Contributors <https://github.com/j-mie6/oregano/graphs/contributors>
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+package oregano.internal
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import oregano.Regex
+
+/** Lazy loops are loops too.
+  *
+  * `Prog.loopTable` originally assigned ids only to `InstOp.LOOP`, so every `LOOP_LAZY` in a
+  * program shared id 0. `BacktrackVM` uses one `loopEntry` slot per id to detect a body that
+  * matched empty at the current position; with all lazy loops sharing slot 0, an inner lazy
+  * loop at that position made the outer one take its exit instead of iterating.
+  *
+  * The witness is `(a*?b*?)*?b` on `"aaabbb"`: java, the Pike VM and the CPS matcher all accept
+  * it, while the backtracker returned false. The fix is the table, not the guard.
+  */
+class LoopLazyTableTests extends AnyFlatSpec with Matchers {
+
+  private def progOf(re: String): Prog = {
+    val c = Pattern.compile(re)
+    ProgramCompiler.compileRegexp(c.pattern, c.groupCount)
+  }
+
+  it should "give every lazy loop its own entry slot" in {
+    val prog = progOf("(a*?b*?)*?b")
+    val (ids, n) = prog.loopTable
+    val loopPcs = (0 until prog.numInst).filter { pc =>
+      val op = prog.getInst(pc).op
+      op == InstOp.LOOP || op == InstOp.LOOP_LAZY
+    }
+    n shouldBe 3
+    loopPcs.size shouldBe 3
+    loopPcs.map(ids).distinct.size shouldBe 3
+  }
+
+  it should "full-match a nested lazy loop that shares no entry slot" in {
+    val prog = progOf("(a*?b*?)*?b")
+    withClue("Pike VM: ") { RE2Machine(prog).matches("aaabbb") shouldBe true }
+    withClue("backtracker: ") { BacktrackVM.matches(prog, "aaabbb") shouldBe true }
+    withClue("public runtime engine: ") {
+      Regex.runtimeEngine("(a*?b*?)*?b").matches("aaabbb") shouldBe true
+    }
+    Regex.runtimeEngine("(a*?b*?)*?b").findPrefixOf("aaabbb") shouldBe Some("aaab")
+  }
+
+  it should "keep nested lazy loops in the safety analysis" in {
+    val prog = progOf("(a*?b*?)*?b")
+    val lazyPcs = (0 until prog.numInst).filter(prog.getInst(_).op == InstOp.LOOP_LAZY)
+    ProgAnalysis.loopSafety(prog).map(_.pc).filter(lazyPcs.contains) should have size 3
+    ProgAnalysis.assertSafe(prog)
+  }
+}

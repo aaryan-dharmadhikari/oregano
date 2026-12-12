@@ -42,6 +42,11 @@ below were the plan, and are now the design.
   is a useful comparison but not evidence of a fast path. `IterativeAddTests` /
   `IterativeAddParity` pin the behaviour (304 java cases), and `SplitDifferential` adds 465
   runtime + 186 staged lazy-separator comparisons.
+- **A lazy loop still needs its own loop id.** `Prog.loopTable` counted only `LOOP`, so every
+  lazy loop shared slot 0 and an inner lazy loop could make the outer one take its exit at the
+  same position: `(a*?b*?)*?b` on `"aaabbb"` was false in `BacktrackVM` and true in java and the
+  Pike VM. The table now counts both opcodes; `LoopLazyTableTests` pins it and `LazyModelCases`
+  (20,399 cases) now exercises `Regex.runtimeEngine` rather than the JDK-backed `Regex.runtime`.
 
 ## What laziness is
 

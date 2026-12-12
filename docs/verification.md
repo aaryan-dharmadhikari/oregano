@@ -799,13 +799,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **339 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **342 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **132 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **135 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -938,7 +938,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 339 / JS 132 are green.
+JVM 342 / JS 135 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1019,7 +1019,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 339 tests on the JVM, 132 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 342 tests on the JVM, 135 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1089,3 +1089,18 @@ same repeated-capture case as §9.7, except the counted repetition is expanded i
 nested-in-`Rep0` check cannot see it. `LazyModelCases` therefore compares group 0 only for any
 pattern containing `{`, and keeps the finding here rather than "fixing" the engine toward an
 outlier.
+
+### 9.13 The loop table gave every lazy loop the same id
+
+`Prog.loopTable` assigned ids only to `InstOp.LOOP`. Lazy loops compiled to `LOOP_LAZY` were
+therefore left with id 0 -- all of them, in every program. `BacktrackVM.run` keeps one
+`loopEntry(id)` per loop to detect a body that matched empty at the current position, so an inner
+lazy loop's entry made an outer lazy loop at that same position take its exit. For
+`(a*?b*?)*?b` on `"aaabbb"` the backtracker returned false while java, the Pike VM and the CPS
+matcher all accepted the full match.
+
+The table now counts `LOOP` and `LOOP_LAZY`, and `ProgAnalysis` treats a lazy loop as the same
+two-edge CFG node for `loopSafety` / `successors`. `LoopLazyTableTests` pins the distinct ids and
+the three engines' verdicts on the witness; `LazyModelCases` now drives `Regex.runtimeEngine`
+rather than the JDK-backed `Regex.runtime`, and its 20,399 cases cover the full `matches` and
+`findFirstIn` paths as well as the two direct engines.

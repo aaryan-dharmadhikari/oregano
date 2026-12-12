@@ -33,17 +33,23 @@ final case class Prog(insts: IArray[Inst], start: Int, numCap: Int,
     }
     def numInst: Int = insts.length
 
-    /** Dense id per LOOP instruction, plus the number of loops, computed once for the
-      * program and read-only afterwards. `_1(pc)` is the id of a LOOP instruction (0
-      * for every other pc, which must not be read) and `_2` is the number of ids, so a
+    /** Dense id per LOOP or LOOP_LAZY instruction, plus the number of loops, computed once
+      * for the program and read-only afterwards. `_1(pc)` is the id of a loop instruction
+      * (0 for every other pc, which must not be read) and `_2` is the number of ids, so a
       * matcher can index its per-loop trail by id without rebuilding this each call.
+      *
+      * A lazy loop needs its own id exactly as a greedy one does. When this table only
+      * counted `LOOP`, every `LOOP_LAZY` in a program shared id 0, so the `loopEntry` guard
+      * of an outer lazy loop fired against an inner one at the same position: `(a*?b*?)*?b`
+      * failed a full match of `"aaabbb"` that java and the Pike VM accept.
       */
     private[internal] lazy val loopTable: (Array[Int], Int) = {
         val ids = new Array[Int](numInst)
         var n = 0
         var i = 0
         while (i < numInst) {
-            if (insts(i).op == InstOp.LOOP) { ids(i) = n; n += 1 }
+            val op = insts(i).op
+            if (op == InstOp.LOOP || op == InstOp.LOOP_LAZY) { ids(i) = n; n += 1 }
             i += 1
         }
         (ids, n)
