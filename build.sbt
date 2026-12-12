@@ -67,6 +67,23 @@ lazy val oregano = crossProject(JVMPlatform, JSPlatform, NativePlatform)
             new sbt.io.SimpleFilter(javaOracle.contains)
         }
     )
+    .nativeSettings(
+        // Same reason as the JS block above, and now with evidence: Scala Native's
+        // `java.util.regex` is a port, and it disagrees with OpenJDK exactly where the JS port
+        // does. CI's native leg fails `BackoffsCompletenessProperties` on `(a*)*b` over "ab":
+        // the port says group 1 is (0,1), OpenJDK says (1,1) -- the same as this engine. A
+        // java-oracle suite run against a port tests the port, so those suites stay JVM-only.
+        Test / unmanagedSources / excludeFilter := {
+            val javaOracle = Set(
+                "StagedProgCaptureDifferentialTests.scala",
+                "BackoffsCompletenessProperties.scala",
+                "CaptureSanityProperties.scala",
+                "DeterminismProperties.scala",
+                "RegexPropertyTests.scala"
+            )
+            new sbt.io.SimpleFilter(javaOracle.contains)
+        }
+    )
     .jvmSettings(
         // runtime multi-stage programming (scala.quoted.staging) is JVM-only; used only by
         // the opt-in StagedRuntimePBT suite in oregano/jvm/src/test (off by default).
