@@ -799,7 +799,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **322 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **323 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
@@ -941,9 +941,18 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 322 / JS 127 are green.
+JVM 323 / JS 127 are green.
 
-### 9.5 java hoists anchors
+### 9.5 `find` with captures: 179 span comparisons
+
+The unanchored Pike VM pass replaced one anchored run per start position, and it is what
+`findFirstIn` and `split` use through `Regex.runtimeEngine`. `RuntimeEngineTests` compares
+`unapplySeq`, which goes through `matches`; nothing compared the spans of a *find*, where the
+winning start position and the capture array have to agree with each other. `FindCaptureDifferential`
+does, over ten patterns and every string of length 0-4 on `{a,b}`, on both engines: **179
+comparisons agreed with java**. Groups inside a repetition are skipped for the reason in §9.6.
+
+### 9.6 java hoists anchors
 
 `(\A|z){2}` over `"z"`: java says no match, this engine and `python3 -c "re.fullmatch(...)"`
 both match (`\A` fills the first iteration, `z` the second). java hoists `Begin` out of the group
@@ -955,7 +964,7 @@ This one is worth naming because it was mistaken for a regression: it appeared o
 unrelated `isLinearlySearchable` change was in the tree, and the change was dropped on the strength
 of one green re-run. It reproduces on a clean tree.
 
-### 9.6 A group inside a repetition
+### 9.7 A group inside a repetition
 
 `([c]?([ab])*)+` over `"bca"`: java reports group 2 as `"b"`, python's `re` and this engine both
 say `"a"` -- the last iteration, which is what the pattern means. Three witnesses now
@@ -965,7 +974,7 @@ compares the span of a group *inside* a repetition to java at all. Verdicts, gro
 non-nested groups are still compared, and `CaptureSanityProperties` covers well-formedness for
 every group.
 
-### 9.7 Performance: what the bench found, and what it kept getting wrong
+### 9.8 Performance: what the bench found, and what it kept getting wrong
 
 Four measurements that changed code, all from `docs/find-pathology.md` and the probes beside it:
 
