@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **125 tests, 0 failed**. The `NativePlatform` target exists in `build.sbt` but no clang
+  After both fixes the JS suite runs **126 tests, 0 failed**. The `NativePlatform` target exists in `build.sbt` but no clang
 toolchain is installed on the build box, so it was **not** run: "platform
 independent" is a property of the source, not a measured result for Native. The shared generator lives in
 `oregano/shared/src/test/scala/oregano/internal/InvariantGenerators.scala`.
