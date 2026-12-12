@@ -243,6 +243,7 @@ n=256    staged 25.56 -> 0.95 ms      runtimeEngine 0.92 ms     java 1.01 ms
 n=1024   staged 49.12 -> 1.37 ms      runtimeEngine 0.92 ms     java 30.10 ms
 ```
 
-Flat in n, 22x faster than java at n=1024, and 312 tests still green -- including the capture
-differentials, which is what makes the Pike VM's leftmost-first seeding safe to claim.
+Flat in n, 22x faster than java at n=1024, with the full suite green -- including the capture
+differentials and `RuntimeEngineFindProperties`, which is what makes the Pike VM's
+leftmost-first seeding safe to claim.
 
