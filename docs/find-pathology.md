@@ -90,3 +90,24 @@ the O(n²) "visits" story (the machine visits 6n threads, it was never the machi
 `isLinearlySearchable` change that was made, blamed for an unrelated test failure, and dropped --
 the failure was java disagreeing about `\A` inside a repetition, which reproduces without the
 change.
+
+### Class loops are linear; only a `.` body was quadratic
+
+Refusing to stage a `.` loop body fixed `(.*)*b` by 100x, and the obvious follow-up was whether
+every loop body that can consume unboundedly has the same problem -- `[a-z]*#` also scans forward
+before failing. `ClassLoopFindProbe`, with the literal genuinely present this time
+(`"a" * n + "#"`, sizes 512..8192 doubling, hoisted and warmed):
+
+```
+[a-z]*#       1.06  0.56  1.44  1.50  5.29 ms   growth 1.50  ~linear
+([a-z]*)*#    0.39  0.52  0.47  0.46  0.89 ms   growth 1.23  flat
+(a*)*b        0.19  0.17  0.32  0.48  0.86 ms   growth 1.45  ~linear
+(a|b)*c       0.08  0.14  0.26  0.49  0.99 ms   growth 1.89  ~linear
+```
+
+Under doubling, linear in n reads as 2.0 per step and quadratic as 4.0, so all four are linear and
+cheap. The difference is that `[a-z]` stops at the `#` while `.` consumes it too: every start
+position then runs to the end of the input and backtracks over the ways to split it, which is where
+the quadratic factor came from. The narrow fix -- reject a `.` body, nothing else -- is therefore
+the right one, and the earlier "literal present" family could not have shown this because it
+prefixed a `b` that a `#`-pattern never uses, so the prefilter rejected every case.
