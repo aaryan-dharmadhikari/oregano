@@ -36,9 +36,11 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **126 tests, 0 failed**. The `NativePlatform` target exists in `build.sbt` but no clang
-toolchain is installed on the build box, so it was **not** run: "platform
-independent" is a property of the source, not a measured result for Native. The shared generator lives in
+  After both fixes the JS suite runs **127 tests, 0 failed**. `NativePlatform` is built by CI on
+every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
+second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
+`(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
+`oreganoNative/Test/compile` is the furthest this box goes. The shared generator lives in
 `oregano/shared/src/test/scala/oregano/internal/InvariantGenerators.scala`.
 
 ## Conventions used throughout
@@ -797,17 +799,14 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 311 tests, 0 failed,
-  1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
-  0 pending. Run three times back to back, it produced that same line each time, so
-  the suite itself is not flaky -- which matters here, because a suite that polices
-  determinism and then fails at random would be worthless. The five suites coexist with the repo's existing ~135 tests
-  and add a few seconds of wall-clock, dominated by invariant 5's two exhaustive
-  sweeps.
-- **The three shared suites on Scala.js.** `oreganoJS/testOnly` of
-  `CaptureSanityProperties`, `DeterminismProperties` and
-  `BackoffsCompletenessProperties`: 8 tests, 0 failed. This is evidence for the "no platform dependency" claim in the
-  header, and it is the *only* evidence for it: Scala Native was not run here.
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **322 tests, 0 failed**, 1 canceled
+  (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
+  Three runs back to back produce that line, but that is *not* evidence the suite is
+  non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
+  green line means the seeds of those three runs were benign. CI has since found three
+  genuine defects and four java-oracle divergences that local runs had not; see §9.
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **127 tests, 0 failed** -- everything
+  that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
   way the previous one did.
@@ -856,7 +855,11 @@ this verification effort:
   suites check only the two engines that implement the assertions, and the
   `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
-  absent from the front end.
+  absent from the front end. **Lazy quantifiers** (`a*?`, `a+?`, `a??`, `a{2,3}?`) are
+  *rejected*, where java accepts them since 8: laziness reorders which alternative the
+  backtracker and the Pike VM try first, so it is a gap in the engines, not a parser flag.
+  Two shapes java rejects are accepted here (`a**`, `[a-\d]`). All six cases are pinned in
+  `ParserDifferential`, which fails if a pin stops being accurate.
 - **Thread-safety / concurrency.** See invariant 3.
 - **Performance in general.** Only invariant 4 makes a performance claim, and only for
   the linear engine's *work* on six patterns — not for time, allocation or throughput.
@@ -890,7 +893,11 @@ The two halves fail in different ways. A model-checked proof cannot see an engin
 mis-parses `\Q…\E?`; a differential suite cannot see a theorem that is true of the
 model and false of the engine. `formal/README.md` states the boundary explicitly.
 
-### Anchors: `\b` is ASCII-word, and java's is not version-stable
+## 9. What the later performance and parity work found
+
+Everything above was written for the five invariants. The sections below were added afterwards, when the bench and the differential tests started finding things the invariants do not cover -- each one is a limit of the *oracle* or a defect that the suites did not catch on the first pass.
+
+### 9.1 Anchors: `\b` is ASCII-word, and java's is not version-stable
 
 `\b`/`\B` agree with `java.util.regex` on every ASCII input. They cannot be compared on a
 non-ASCII letter at all: java asks `Character.isLetterOrDigit`, and its answer for `é` changed
@@ -900,7 +907,7 @@ does not. The parity corpus therefore contains no non-ASCII input, and `AnchorPa
 `"é"` and `\B` does. This is the same class of limitation as the code-unit/code-point note in
 §7, but it is worth its own entry because the oracle is the thing that moves.
 
-### Nested captures inside a repetition: java's inner span is leftover state
+### 9.2 Nested captures inside a repetition: java's inner span is leftover state
 
 `(([abc]))+\H` on `"cb"`: java reports group 1 at `(0,1)` and group 2 at `(1,2)` -- the inner
 span lies *outside* its own parent's, because when the repetition's last attempt fails java leaves
@@ -909,7 +916,7 @@ their parent (`CaptureSanityProperties` asserts it), so the two cannot agree on 
 the capture-parity property test excludes patterns of the form "capture inside a capture inside a
 repetition" by inspecting the AST. Found on temurin 17 in CI, not locally.
 
-### java's own spans can be inconsistent; compare only where they are not
+### 9.3 java's own spans can be inconsistent; compare only where they are not
 
 The capture-parity property now compares a group's span to java's only when java's answer is
 consistent with its parent group: the child's span must be unset or lie inside the parent's. Two
@@ -918,7 +925,7 @@ CI runs found shapes where it is not -- `(([abc]))+\H` on `"cb"` (child outside 
 retaining an inner group's span from a repetition iteration it then abandoned. Where java disagrees
 with itself the test asserts only that our spans are well formed, which is the invariant we own.
 
-### `find` stopped scanning when the budget ran out at one position
+### 9.4 `find` stopped scanning when the budget ran out at one position
 
 CI found it on temurin 17 (the property suites draw a fresh ScalaCheck seed, so it was chance that
 it surfaced there and not here): `((?:[bc]*)+)+\u0000{2}|\Z` over `"cccb"` -- java matches empty at
@@ -934,9 +941,9 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 320 / JS 126 are green.
+JVM 322 / JS 127 are green.
 
-### java hoists anchors out of quantified groups
+### 9.5 java hoists anchors
 
 `(\A|z){2}` over `"z"`: java says no match, this engine and `python3 -c "re.fullmatch(...)"`
 both match (`\A` fills the first iteration, `z` the second). java hoists `Begin` out of the group
@@ -948,7 +955,7 @@ This one is worth naming because it was mistaken for a regression: it appeared o
 unrelated `isLinearlySearchable` change was in the tree, and the change was dropped on the strength
 of one green re-run. It reproduces on a clean tree.
 
-### A group inside a repetition: java's span is not an oracle
+### 9.6 A group inside a repetition
 
 `([c]?([ab])*)+` over `"bca"`: java reports group 2 as `"b"`, python's `re` and this engine both
 say `"a"` -- the last iteration, which is what the pattern means. Three witnesses now
@@ -957,3 +964,26 @@ span from an iteration it then abandoned or superseded, so the capture-parity pr
 compares the span of a group *inside* a repetition to java at all. Verdicts, group 0 and
 non-nested groups are still compared, and `CaptureSanityProperties` covers well-formedness for
 every group.
+
+### 9.7 Performance: what the bench found, and what it kept getting wrong
+
+Four measurements that changed code, all from `docs/find-pathology.md` and the probes beside it:
+
+- **`(.*)*b` find was 28 ms, and 100x of it was the delegation.** The generated
+  `findFirstIn` spliced `Regex.runtimeEngine(pattern)` *inside* its lambda, so every call
+  re-parsed and re-compiled the pattern to run a 0.09 ms search. One `lazy val rt`: 28 ms -> 0.32 ms.
+- **`ProgramCompiler.compileRegexp("(.*)*b")` was 20-28 ms** for a nine-instruction program, because
+  `Prefilter.analyse` materialised every character class into a `Set` before asking whether it was
+  too big, and `.` is the whole BMP (65 536 insertions, up to three times per analysis). Counting
+  ranges first: 0.6 ms.
+- **`find` stopped scanning when the budget ran out** at one start position (§9.4) -- a wrong
+  answer, not a slow one.
+- **A `.` loop body is not staged any more**, because the staged search repeats one attempt per
+  start position and `.` consumes the terminator, so each attempt runs to the end. Class bodies are
+  linear (`ClassLoopFindProbe`): the exclusion is narrow on purpose.
+
+The bench itself was wrong more often than the engine: a single timing called best-of-three, a
+budget checked *after* an uninterruptible call, a warm-up outside the guard that hung a run and then
+blocked the next one on the build lock, a method value that rebuilt its `Regex` per call, and a
+"literal present" family whose literal the pattern never used. Each is written up where it was
+found; the habit that caught them was printing what the engine returns before concluding anything.
