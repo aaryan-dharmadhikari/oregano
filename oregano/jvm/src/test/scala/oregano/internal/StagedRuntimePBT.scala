@@ -66,7 +66,7 @@ class StagedRuntimePBT extends AnyFlatSpec with ScalaCheckPropertyChecks {
       val oracle = Try(java.util.regex.Pattern.matches(re, in))
       whenever(prog.isSuccess && oracle.isSuccess) {
         val matcher: CharSequence => Boolean =
-          staging.run { (q: Quotes) ?=> BacktrackingProgMatcher.genMatcher(prog.get)(using q) }
+          staging.run { (q: Quotes) ?=> BacktrackingProgMatcher.genMatcher(prog.get, re)(using q) }
         withClue(s"regex='$re' input='$in'") {
           matcher(in) shouldBe oracle.get
         }

@@ -38,8 +38,8 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                                 Expr[CharSequence => Boolean],
                                 Expr[(Int, CharSequence) => Int])] =
                 try Some((BacktrackingProgMatcher.genMatcherWithCaps(prog),
-                          BacktrackingProgMatcher.genMatcher(prog),
-                          BacktrackingProgMatcher.genPrefixFind(prog)))
+                          BacktrackingProgMatcher.genMatcher(prog, s),
+                          BacktrackingProgMatcher.genPrefixFind(prog, s)))
                 catch {
                     case e: BacktrackingProgMatcher.StagedTooLarge =>
                         report.warning(s"pattern is too large to stage (${e.getMessage}); " +

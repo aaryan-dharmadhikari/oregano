@@ -481,6 +481,16 @@ per property compare against `java.util.regex`.
 1,574 ms → 1.6 ms; the staged path lands at 0.03–0.05 ms for all five pathological
 patterns, independent of n.
 
+**Staged ReDoS.** The staged matcher inlines the backtracker, so the runtime step budgets
+did not reach it: `"(?:a+)+b".regex` grew 2.2 → 31.6 ms over n = 12…22 on inputs that
+satisfy every prefilter condition, and `(a*)*b` reached 51.6 ms. Splicing a `Prog` into
+user code is not possible (instruction types are package-private), so
+`BacktrackingProgMatcher.isLinearlySearchable` decides statically whether to stage at all:
+a loop body containing a nested loop or a variable-width alternation is not staged, and the
+matcher becomes a call into `Regex.runtimeEngine`, which runs the budgeted `BacktrackVM`.
+The same inputs are then flat at 1.6–6 ms. A one-character alternation (`(a|b)`) is fixed
+width and stays staged.
+
 **Staged code size.** The staged matcher threads its continuation by splicing, so an
 `ALT` duplicates the continuation into both branches and the generated code is exponential
 in the number of alternations along a path. `(a?){12}b` is twelve nested alternations: it
@@ -662,7 +672,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 296 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 297 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

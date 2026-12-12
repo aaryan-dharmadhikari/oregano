@@ -152,4 +152,36 @@ class LinearScalingProperties extends AnyFlatSpec {
       assert(tCps < 100.0, s"$re: CPSMatcher took $tCps ms, budget not bounding the search")
     }
   }
+
+  it should "keep the staged matcher bounded on the classic ReDoS shapes" in {
+    // The staged matcher inlines the backtracker, so it had no step budget at all. It now
+    // refuses to stage a program whose loop body is ambiguous or nested
+    // (`BacktrackingProgMatcher.isLinearlySearchable`) and delegates to the runtime matcher,
+    // which budgets and hands over to the linear engine. The inputs below satisfy every
+    // necessary condition the prefilter knows -- they start with 'a', end with the required
+    // literal and contain it -- so the prefilter cannot hide an exponential search.
+    import oregano.regex
+
+    val big   = "a" * 22
+    val failB = big + "bab"
+    val failC = big + "cac"
+
+    def timed(f: => Boolean): (Boolean, Double) = {
+      val t0 = System.nanoTime()
+      val v  = f
+      (v, (System.nanoTime() - t0) / 1e6)
+    }
+
+    Seq(
+      ("(?:a+)+b".regex, failB),
+      ("(a*)*b".regex, failB),
+      ("(a|aa)*c".regex, failC)
+    ).foreach { case (r, in) =>
+      // warm the JIT, then measure
+      r.matches(in)
+      val (v, ms) = timed(r.matches(in))
+      assert(v == false, s"$in should not match")
+      assert(ms < 500.0, s"staged matcher took $ms ms: it is not bounded")
+    }
+  }
 }

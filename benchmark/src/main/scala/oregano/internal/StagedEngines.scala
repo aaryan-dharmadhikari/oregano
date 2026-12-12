@@ -24,7 +24,7 @@ object StagedEngines:
     val regex = regexExpr.valueOrAbort
     val PatternResult(pattern, groupCount, _) = Pattern.compile(regex)
     val prog = ProgramCompiler.compileRegexp(pattern, groupCount)
-    BacktrackingProgMatcher.genMatcher(prog)
+    BacktrackingProgMatcher.genMatcher(prog, regex)
 
   private def cpsImpl(regexExpr: Expr[String])(using Quotes): Expr[CharSequence => Boolean] =
     val regex = regexExpr.valueOrAbort

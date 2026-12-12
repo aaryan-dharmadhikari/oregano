@@ -266,6 +266,23 @@ private[oregano] object CPSMatcher {
         if (!Prefilter.of(pattern).mayStartMatch(input)) false
         else budgeted(pattern, numGroups, input, anchorEnd = false)
 
+    /** `lookingAt` with captures: the match must start at 0, and may end anywhere. */
+    def prefixCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
+        if (!Prefilter.of(pattern).mayStartMatch(input)) None
+        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
+
+    /** `find` with captures: the leftmost match starting at or after `from`, ending anywhere. */
+    def findCaps(pattern: Pattern, numGroups: Int, input: CharSequence, from: Int): Option[Array[Int]] = {
+        val len = input.length
+        var pos = from
+        while (pos <= len) {
+            val r = makeMatcher(pattern, numGroups)(input, pos, anchorEnd = false)
+            if (r.isDefined) return r
+            pos += 1
+        }
+        None
+    }
+
     /** Run the CPS matcher under a step budget; hand over to the linear engine when it is
       * exhausted, unless the pattern has a zero-width assertion that engine cannot lower.
       */

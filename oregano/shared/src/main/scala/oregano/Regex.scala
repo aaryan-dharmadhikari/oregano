@@ -42,6 +42,60 @@ object Regex {
         def split(toSplit: CharSequence): Array[String] = compiled.split(toSplit)
         def unapplySeq(input: CharSequence): Option[List[String]] = compiled.unapplySeq(input)
     }
+
+    /** A runtime matcher backed by Oregano's own engines rather than `scala.util.matching`.
+      *
+      * `BacktrackVM` runs under a step budget and hands over to `RE2Machine` when it is
+      * exhausted, so this is the bounded alternative to staging: used when a pattern is
+      * too large to stage, or when its shape would make the staged backtracker
+      * exponential (`BacktrackingProgMatcher.isLinearlySearchable`).
+      */
+    def runtimeEngine(s: String): Regex[List[String]] = new Regex[List[String]] {
+        private lazy val parsed  = internal.Pattern.compile(s)
+        private lazy val prog    = internal.ProgramCompiler.compileRegexp(parsed.pattern, parsed.groupCount)
+        private lazy val groups  = parsed.groupCount
+
+        def matches(input: CharSequence): Boolean =
+            internal.BacktrackVM.matches(prog, input)
+
+        def matchesWithCaps(input: CharSequence): Option[Array[Int]] =
+            internal.CPSMatcher.matchesWithCaps(parsed.pattern, groups, input)
+
+        private def text(input: CharSequence, caps: Array[Int]): String =
+            input.subSequence(caps(0), caps(1)).toString
+
+        def findPrefixOf(source: CharSequence): Option[String] =
+            internal.CPSMatcher.prefixCaps(parsed.pattern, groups, source).map(caps => text(source, caps))
+
+        def findFirstIn(source: CharSequence): Option[String] =
+            internal.CPSMatcher.findCaps(parsed.pattern, groups, source, 0).map(caps => text(source, caps))
+
+        def split(toSplit: CharSequence): Array[String] = {
+            val result = scala.collection.mutable.ArrayBuffer.empty[String]
+            var last = 0
+            var pos  = 0
+            var caps = internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, 0)
+            while (caps.isDefined) {
+                val c = caps.get
+                result += toSplit.subSequence(last, c(0)).toString
+                last = c(1)
+                pos = if (c(1) > c(0)) c(1) else c(1) + 1
+                caps = if (pos > toSplit.length) None
+                       else internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, pos)
+            }
+            result += toSplit.subSequence(last, toSplit.length).toString
+            result.toArray
+        }
+
+        def unapplySeq(input: CharSequence): Option[List[String]] =
+            matchesWithCaps(input).map { caps =>
+                (0 until caps.length / 2).toList.map { i =>
+                    val st = caps(2 * i); val en = caps(2 * i + 1)
+                    // an unset group is `null`, as in `java.util.regex`'s own unapplySeq
+                    if (st < 0 || en < 0) null.asInstanceOf[String] else input.subSequence(st, en).toString
+                }
+            }
+    }
 }
 
 extension (inline r: String) transparent inline def regex: Regex[?] = ${ isInlineable('r) }

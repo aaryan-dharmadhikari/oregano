@@ -138,6 +138,32 @@ than nodes: `(a|a?){8}b` now costs 0.25 ms there against 0.80 ms in `BacktrackVM
 `RE2Machine` cannot lower `EMPTY_WIDTH`. Both engines still run those to completion under
 backtracking.
 
+## The staged path
+
+The staged matcher inlines the backtracker, so none of the above applied to `X.regex`.
+Measured with `benchmark/.../StagedRedosProbe.scala`, on inputs that satisfy every
+necessary condition the prefilter knows (start with `a`, end with the required literal,
+contain it), so the filter cannot hide the search:
+
+| pattern | n=12 | n=18 | n=22 |
+|---|---:|---:|---:|
+| `(?:a+)+b` | 2.2 ms | 8.6 ms | 31.6 ms |
+| `(a*)*b` | 1.4 ms | 18.0 ms | 51.6 ms |
+
+Growing ~2× per two characters, unbounded — the production path was the one left exposed.
+
+Splicing a `Prog` into user code is not possible (its instructions are package-private),
+so the fix is a static decision plus a runtime delegate:
+`BacktrackingProgMatcher.isLinearlySearchable` accepts a program only if no loop body
+contains a nested loop or a variable-width alternation (a one-character alternation like
+`(a|b)` is fixed width and stays staged). Anything else is emitted as a call into
+`Regex.runtimeEngine`, which runs `BacktrackVM` — budgeted, with the linear hand-off — so
+the same inputs come out flat at 1.6–6 ms regardless of `n`.
+
+That predicate decides *which engine* runs, never the answer: the linear engine and the
+backtracker agree on every program without a zero-width assertion, which is invariant 1 of
+`docs/verification.md`.
+
 ## Next, in order of value
 
 1. **Budget `matchesWithCaps`.** It is the one entry point left unbudgeted, because a
