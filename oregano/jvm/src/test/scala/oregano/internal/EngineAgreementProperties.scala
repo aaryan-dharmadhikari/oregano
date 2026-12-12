@@ -247,6 +247,48 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     caps("(\\b){0,}", "") shouldBe Some(Vector((0, 0), (-1, -1)))
   }
 
+  it should "pin java's capture leak, and assert Oregano does not copy it" in {
+    // docs/capture-semantics.md calls this the one deliberate divergence in capture
+    // *philosophy*: java leaves a nested group at the span of an iteration that was
+    // ultimately abandoned, Oregano rolls it back. It was prose plus three witnesses in
+    // that document; this is the executable form. Both sides are asserted -- java's
+    // leak, Oregano's rollback -- so a future patch that reintroduces the wart or
+    // "fixes" the rollback fails here rather than in a reviewer's head.
+    def ours(re: String, in: String): Vector[(Int, Int)] =
+      InvariantGenerators.compileProg(re) match {
+        case Some((p, _)) =>
+          CPSMatcher.matchesWithCaps(p.pattern, p.groupCount, in)
+            .map(_.toVector.grouped(2).map(a => (a(0), a(1))).toVector)
+            .getOrElse(fail(s"Oregano did not match $re on '$in'"))
+        case None => fail(s"Oregano could not compile $re")
+      }
+    def theirs(re: String, in: String): Vector[(Int, Int)] = {
+      val m = java.util.regex.Pattern.compile(re).matcher(in)
+      assert(m.matches(), s"java did not match $re on '$in'")
+      (0 until 1 + m.groupCount).map(i => (m.start(i), m.end(i))).toVector
+    }
+    // (regex, input, group, java's leaking span, Oregano's rolled-back span)
+    val witnesses = List(
+      ("((a))+(a)", "aa", 2, (1, 2), (0, 1)),
+      ("(([c])[b])+(cb)", "cbcb", 2, (2, 3), (0, 1)),
+      ("(([ac]))*c", "c", 2, (0, 1), (-1, -1))
+    )
+    witnesses.foreach { case (re, in, g, leak, rolled) =>
+      withClue(s"$re on '$in', group $g: ") {
+        theirs(re, in).apply(g) shouldBe leak
+        ours(re, in).apply(g) shouldBe rolled
+      }
+    }
+    // The leak produces a span that is consumed *outside* the group that owns it, so it
+    // is not laminar: group 2 = (1,2) sits outside group 1 = (0,1). Oregano's answer is
+    // contained in its parent, which is the property invariant 2 clause (5) asserts in
+    // general.
+    val (j1, j2) = (theirs("((a))+(a)", "aa")(1), theirs("((a))+(a)", "aa")(2))
+    (j2._1 >= j1._1 && j2._2 <= j1._2) shouldBe false
+    val (o1, o2) = (ours("((a))+(a)", "aa")(1), ours("((a))+(a)", "aa")(2))
+    (o2._1 >= o1._1 && o2._2 <= o1._2) shouldBe true
+  }
+
   it should "report the same capture offsets as java.util.regex" in {
     // Invariant 2's differential half (JVM-only, because the oracle is java). Invariant
     // 2 proper asserts *well-formedness* of spans without java; this asserts the

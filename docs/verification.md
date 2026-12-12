@@ -99,7 +99,9 @@ green:
    enumerates every string up to length 8 for its 17 families.
 3. **Green.** Capture-offset parity with java over the generated domain, quantified
    capturing groups included; two documented divergences outside it — see invariant 2.
-3b. **Green.** The zero-width-body divergence, pinned with both sides asserted.
+3b. **Green.** The two capture divergences, each pinned with both sides asserted: the
+   zero-width body in a repetition, and java's leak (three witnesses, plus a laminarity
+   check showing java's span escapes its parent group and Oregano's does not).
 4. **Green.** Full stack through the public `"re".regex` macro: 12 fixed cases
    checking verdict, capture offsets, `findPrefixOf`, `findFirstIn` and `split`
    against java, plus 5 `unapplySeq` cases (nulls included). This is the check that
@@ -282,8 +284,8 @@ full match is a well-formed set of spans:
 
 **Check.** Two halves.
 
-*Well-formedness* — `CaptureSanityProperties` (`oregano/shared/src/test`), 300
-generated cases; (1)–(4) in one property, (5) in a second. No java involved, so
+*Well-formedness* — `CaptureSanityProperties` (`oregano/shared/src/test`), 1,000
+generated cases (the results table's `1,000 × 2` is the two properties); (1)–(4) in one property, (5) in a second. No java involved, so
 this runs on the JVM, Scala.js and Scala Native.
 
 *Offset parity* — `EngineAgreementProperties` (`oregano/jvm/src/test`), the same
@@ -530,8 +532,8 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (twenty-five tests in the five suites, 0 failures, 0 pending
-as of `ea91be8`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+take ~5–7 s of test time (twenty-seven tests in the five suites, 0 failures, 0 pending
+as of `191784b`). Nothing is `pendingUntilFixed` any more: the three engine defects this
 unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
 this document lets a `VIOLATED` row become a `pass`.
 
@@ -597,7 +599,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 283 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 284 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
