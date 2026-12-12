@@ -40,7 +40,8 @@ below were the plan, and are now the design.
   pattern that large does 20-170 ms of Pike work per search. The `X.regex` number in that table is
   not Oregano -- the macro refuses to stage this pattern and falls back to the JDK matcher -- so it
   is a useful comparison but not evidence of a fast path. `IterativeAddTests` /
-  `IterativeAddParity` pin the behaviour (304 java cases).
+  `IterativeAddParity` pin the behaviour (304 java cases), and `SplitDifferential` adds 465
+  runtime + 186 staged lazy-separator comparisons.
 
 ## What laziness is
 

@@ -89,6 +89,10 @@ object Regex {
             // java's rules: no leading empty string when the match starts at 0, trailing
             // empty strings dropped, and the whole input when nothing matches at all
             val len    = toSplit.length
+            // java splits the empty input into one empty field, whatever the pattern -- even
+            // when the pattern matches empty at position 0. Without this, the zero-width branch
+            // below drops the only field and returns an empty array.
+            if (len == 0) return Array("")
             val result = scala.collection.mutable.ArrayBuffer.empty[String]
             var last   = 0
             var pos    = 0

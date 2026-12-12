@@ -799,7 +799,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **336 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **338 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
@@ -938,7 +938,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 336 / JS 132 are green.
+JVM 338 / JS 132 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -949,16 +949,25 @@ winning start position and the capture array have to agree with each other. `Fin
 does, over ten patterns and every string of length 0-4 on `{a,b}`, on both engines: **179
 comparisons agreed with java**. Groups inside a repetition are skipped for the reason in §9.6.
 
-### 9.6 `split`: 434 comparisons, and the rules they pin
+### 9.6 `split`: runtime, staged and lazy separators, and the rules they pin
 
 `split` was wrong three times during integration -- trailing empties, the empty input, the limit
 argument -- and each time it was fixed against the example that exposed it. `SplitDifferential`
-compares fourteen separators against every string of length 0-4 over `{a,b}` (**434** cases, plus
-186 on the staged path), including the three that a naive implementation gets wrong:
+compares the separators against every string of length 0-4 over `{a,b}` (**403** runtime cases over
+the 13 patterns Oregano's parser accepts, plus 186 on the staged path), including the three that a
+naive implementation gets wrong:
 
 - a zero-width match at the start never yields a leading empty string (`"\b"`, `"^"`);
 - with the default limit, trailing empties are removed, but a single empty string stays `[""]`;
 - when every piece is empty, the result is the empty array, not one empty string.
+
+The runtime path is `Regex.runtimeEngine`; `Regex.runtime` is `scala.util.matching.Regex` and would
+have tested the JDK, not Oregano. The empty pattern is the one parser exclusion. Lazy separators add
+**465** runtime cases and 186 staged cases.
+
+That last group found a real bug: `runtimeEngine.split("")` dropped the only empty field when the
+separator matched empty at 0, returning `[]` where java returns `[""]`. The macro already had the
+empty-input special case; the runtime engine now does too.
 
 All agree with java. The API has no `split(CharSequence, Int)`, so java's other limit rules are not
 observable here; that is stated in the suite rather than left as a gap in the corpus.
@@ -1010,7 +1019,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 336 tests on the JVM, 132 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 338 tests on the JVM, 132 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
