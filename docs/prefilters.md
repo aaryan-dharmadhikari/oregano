@@ -132,7 +132,11 @@ because `RE2Machine` is anchored; that is still bounded, where the alternative i
 `CPSMatcher` got the same treatment, budgeted on `Pattern` node count rather than lowered
 instructions — cheaper, because a counted repetition expands to far more instructions
 than nodes: `(a|a?){8}b` now costs 0.25 ms there against 0.80 ms in `BacktrackVM`.
-`matchesWithCaps` runs unbudgeted, since the linear engine cannot report the spans.
+`matchesWithCaps` is budgeted too: the Pike VM threads a capture array per thread, so it
+can report spans as well as verdicts (`RE2Machine.matchesWithCaps`). `CaptureFallbackTests`
+forces the hand-off with a budget of one step and checks the spans against
+`java.util.regex` exactly, on six patterns whose captures are unambiguous — so "captures
+still work after the hand-off" is a tested claim, not an assumption.
 
 **The one hole:** a program containing a zero-width assertion cannot fall back, because
 `RE2Machine` cannot lower `EMPTY_WIDTH`. Both engines still run those to completion under
@@ -166,10 +170,9 @@ backtracker agree on every program without a zero-width assertion, which is inva
 
 ## Next, in order of value
 
-1. **Budget `matchesWithCaps`.** It is the one entry point left unbudgeted, because a
-   hand-off loses captures. The fix is a linear engine that records spans (Pike VM
-   captures), which `RE2Machine` nearly is — `matchcap` already holds `[start, end]` for
-   group 0.
+1. **Boyer–Moore for the required literals.** The prefilter scans per character
+   (`hasAllRequired`); a Horspool skip over the longest required literal would cut the
+   constant on long inputs where the filter passes but the engine then fails fast.
 2. **`First`-style bitmap**: done — `Prefilter.first` now rejects on `input.charAt(0)`
    (java's `First` node), capped at 64 characters so `.` and large classes make no claim.
 3. **`find`/`split` on the staged path**: done — `macro.scala` consults `mayContainMatch`

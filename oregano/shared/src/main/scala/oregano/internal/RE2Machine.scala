@@ -232,6 +232,16 @@ class RE2Machine(val prog: Prog) extends Machine {
                 throw e
         }
 
+    /** The same anchored search, reporting capture spans in Oregano's layout:
+      * `[start_0, end_0, start_1, end_1, …]` with `-1` for an unmatched group.
+      *
+      * This is what lets a budgeted backtracker hand *captures* over as well as verdicts.
+      * The Pike VM already threads a capture array per thread (see the `CAPTURE` case), so
+      * nothing new is computed: this is `matches` with the spans kept rather than dropped.
+      */
+    private[internal] def matchesWithCaps(input: CharSequence): Option[Array[Int]] =
+        if (matches(input)) Some(Array.copyOf(matchcap, ncap)) else None
+
     private def runMatch(input: CharSequence): Boolean = {
         var runq = q0
         var nextq = q1

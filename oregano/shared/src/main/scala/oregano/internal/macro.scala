@@ -37,7 +37,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
             val staged: Option[(Expr[CharSequence => Option[Array[Int]]],
                                 Expr[CharSequence => Boolean],
                                 Expr[(Int, CharSequence) => Int])] =
-                try Some((BacktrackingProgMatcher.genMatcherWithCaps(prog),
+                try Some((BacktrackingProgMatcher.genMatcherWithCaps(prog, s),
                           BacktrackingProgMatcher.genMatcher(prog, s),
                           BacktrackingProgMatcher.genPrefixFind(prog, s)))
                 catch {

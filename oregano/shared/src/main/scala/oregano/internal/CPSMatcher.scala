@@ -251,9 +251,32 @@ private[oregano] object CPSMatcher {
 
     def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
         if (!Prefilter.of(pattern).mayFullMatch(input)) None
-        // captures are not recoverable from the linear engine, so this entry point runs
-        // unbudgeted rather than answering with spans it cannot vouch for
-        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true)
+        else budgetedCaps(pattern, numGroups, input)
+
+    /** Test hook: the same capture search with the budget chosen by the caller, so the
+      * hand-off can be exercised without waiting for a real blow-up.
+      */
+    private[internal] def matchesWithCapsBudget(pattern: Pattern, numGroups: Int, input: CharSequence, budget: Long): Option[Array[Int]] =
+        try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
+        catch {
+            case _: BudgetExceeded =>
+                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd = true)
+                else RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+        }
+
+    /** Budgeted capture search: the Pike VM threads a capture array per thread, so it can
+      * answer this too -- that is what makes the hand-off possible for captures and not
+      * just for verdicts.
+      */
+    private def budgetedCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = {
+        val budget = budgetFor(pattern, input.length)
+        try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
+        catch {
+            case _: BudgetExceeded =>
+                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd = true)
+                else RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+        }
+    }
 
     def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
         budgeted(pattern, numGroups, input, anchorEnd = true)

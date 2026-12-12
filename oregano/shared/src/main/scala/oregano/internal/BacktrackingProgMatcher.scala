@@ -307,12 +307,19 @@ private object BacktrackingProgMatcher {
             }
     }
 
-    def genMatcherWithCaps(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = {
+    def genMatcherWithCaps(prog: Prog, src: String)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = {
         nodeCount = 0
-        genMatcherWithCaps0(prog)
+        genMatcherWithCaps0(prog, src)
     }
 
-    private def genMatcherWithCaps0(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = '{
+    private def genMatcherWithCaps0(prog: Prog, src: String)(using Quotes): Expr[CharSequence => Option[Array[Int]]] =
+        if (!isLinearlySearchable(prog)) '{
+            val pf = ${Expr(prog.prefilter)}
+            val rt = oregano.Regex.runtimeEngine(${Expr(src)})
+            (input: CharSequence) =>
+                if (!pf.mayFullMatch(input)) None else rt.matchesWithCaps(input)
+        }
+        else '{
         val pf = ${Expr(prog.prefilter)}
         (input: CharSequence) =>
             if (!pf.mayFullMatch(input)) None

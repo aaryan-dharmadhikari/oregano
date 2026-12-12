@@ -497,6 +497,12 @@ per property compare against `java.util.regex`.
 1,574 ms → 1.6 ms; the staged path lands at 0.03–0.05 ms for all five pathological
 patterns, independent of n.
 
+**Capture hand-off.** `matchesWithCaps` is now budgeted as well: `RE2Machine` already
+threaded a capture array per Pike-VM thread, so `matchesWithCaps` is the verdict search with
+the spans kept. `CaptureFallbackTests` forces the hand-off with a one-step budget and
+compares the spans to `java.util.regex` exactly on six patterns, plus asserts that forcing
+the hand-off never changes the answer.
+
 **Staged ReDoS.** The staged matcher inlines the backtracker, so the runtime step budgets
 did not reach it: `"(?:a+)+b".regex` grew 2.2 → 31.6 ms over n = 12…22 on inputs that
 satisfy every prefilter condition, and `(a*)*b` reached 51.6 ms. Splicing a `Prog` into
@@ -688,7 +694,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 297 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 299 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

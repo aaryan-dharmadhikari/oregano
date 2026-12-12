@@ -55,4 +55,4 @@ object StagedMatchers:
     val regex = regexExpr.valueOrAbort
     val PatternResult(pattern, groupCount, _) = Pattern.compile(regex)
     val prog = ProgramCompiler.compileRegexp(pattern, groupCount)
-    BacktrackingProgMatcher.genMatcherWithCaps(prog)
+    BacktrackingProgMatcher.genMatcherWithCaps(prog, regex)
