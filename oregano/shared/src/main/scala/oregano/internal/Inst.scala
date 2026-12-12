@@ -88,6 +88,7 @@ private final case class Inst(op: InstOp, out: Int, arg: Int, runes: IArray[Int]
         case InstOp.RUNE_ANY        => s"any -> $out"
         case InstOp.RUNE_ANY_NOT_NL => s"anynotnl -> $out"
         case InstOp.LOOP            => s"loop -> $out, $arg"
+        case InstOp.LOOP_LAZY       => s"looplazy -> $out, $arg"
 
     def matchRuneExpr(using Quotes): Expr[Int] => Expr[Boolean] = {
         if (runes.length == 1) {
