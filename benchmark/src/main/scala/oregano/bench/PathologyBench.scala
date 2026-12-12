@@ -25,7 +25,9 @@ import java.util.regex.{Pattern as JPattern}
   */
 object PathologyBench {
 
-  private val Sizes      = List(8, 10, 12, 14, 16)
+  private val Sizes      = List(16, 32, 64, 128, 256) // doubling: 32x range, and each
+                                                        // step is a factor of 2, so a
+                                                        // linear engine reads ~2.0 per step
   private val TimeBudget = 1500L // ms for one *whole* case before it is abandoned
   private val JavaBudget = 300L  // ms for one java run
 
@@ -62,8 +64,56 @@ object PathologyBench {
     Some(best)
   }
 
-  private def javaVerdict(jp: JPattern, in: String): Option[Double] =
-    timeMs(1, JavaBudget) { jp.matcher(in).matches() }
+  /** java cannot be timed with a budget on the calling thread: `timeMs` checks elapsed time
+    * *between* attempts, and a single `matcher.matches()` call on a counted-repetition
+    * pattern runs for as long as it likes. Extending the sizes to 256 hung the whole bench
+    * inside `Pattern$Curly` for nine minutes with no output at all.
+    *
+    * So java runs on a daemon thread with a hard `get(timeout)`. A runaway call cannot be
+    * interrupted (java regex does not poll), so it is abandoned and left to die with the
+    * JVM -- but at most `MaxJavaAbandoned` of them, because each one keeps a core busy and
+    * would corrupt every timing that follows.
+    */
+  private val javaAbandoned = new java.util.concurrent.atomic.AtomicInteger(0)
+  private val MaxJavaAbandoned = 3
+
+  private def timeJavaGuarded(jp: JPattern, in: String): Option[Double] = {
+    val ex = java.util.concurrent.Executors.newSingleThreadExecutor { r =>
+      val t = new Thread(r, "java-oracle"); t.setDaemon(true); t
+    }
+    try {
+      val fut = ex.submit(new java.util.concurrent.Callable[java.lang.Double] {
+        def call(): java.lang.Double = {
+          val t0 = System.nanoTime()
+          val _  = jp.matcher(in).matches()
+          (System.nanoTime() - t0) / 1e6
+        }
+      })
+      try Some(fut.get(JavaBudget, java.util.concurrent.TimeUnit.MILLISECONDS).doubleValue)
+      catch {
+        case _: java.util.concurrent.TimeoutException =>
+          fut.cancel(true)
+          javaAbandoned.incrementAndGet()
+          None
+      }
+    }
+    finally ex.shutdownNow()
+  }
+
+  /** Sizes only grow, so once java has blown the budget the larger ones are abandoned too. */
+  private def javaSweep(jp: JPattern, inputs: List[String]): List[Option[Double]] = {
+    val out  = scala.collection.mutable.ListBuffer.empty[Option[Double]]
+    var stop = false
+    inputs.foreach { in =>
+      if (stop || javaAbandoned.get() >= MaxJavaAbandoned) out += None
+      else {
+        val r = timeJavaGuarded(jp, in)
+        if (r.isEmpty) stop = true
+        out += r
+      }
+    }
+    out.toList
+  }
 
   /** Growth *per size step*: the geometric mean of the consecutive ratios, over the sizes
     * where the timer is trustworthy (below ~0.05 ms a ratio is mostly jitter).
@@ -124,7 +174,7 @@ object PathologyBench {
               val (tCps, gCps, cCps) = sweep(in => CPSMatcher.matches(pat, groups, in))
               val (tVm, gVm, cVm)    = sweep(in => BacktrackVM.matches(prog, in)) // budgeted: falls back to RE2
               val (tRe2, gRe2, cRe2) = sweep(in => { val m = RE2Machine(prog); m.matches(in) })
-              val tJava = jp.map(j => inputs.map(in => javaVerdict(j, in)))
+              val tJava = jp.map(j => javaSweep(j, inputs))
 
               def show(ts: List[Option[Double]]): String =
                 ts.map(_.map(x => f"$x%.3f").getOrElse("  --")).mkString(" ")
