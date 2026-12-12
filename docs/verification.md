@@ -917,3 +917,21 @@ CI runs found shapes where it is not -- `(([abc]))+\H` on `"cb"` (child outside 
 `([\u0000]*)(([bc]))*[\u0000-c]` on `"c"` (child set, parent unset) -- both consequences of java
 retaining an inner group's span from a repetition iteration it then abandoned. Where java disagrees
 with itself the test asserts only that our spans are well formed, which is the invariant we own.
+
+### `find` stopped scanning when the budget ran out at one position
+
+CI found it on temurin 17 (the property suites draw a fresh ScalaCheck seed, so it was chance that
+it surfaced there and not here): `((?:[bc]*)+)+\u0000{2}|\Z` over `"cccb"` -- java matches empty at
+`(4,4)`, `BacktrackVM.find` said no match at all.
+
+Two faults, both in the same short function:
+
+1. the Pike VM was preferred whenever it did not *throw*, and for that program it returned
+   `false` rather than throwing -- a wrong answer, silently. The choice is now made from the
+   program (`hasEmptyWidth`), not from an exception;
+2. the `BudgetExceeded` handler was `return run(...)`, i.e. it returned the verdict for the *one
+   start position* that blew the budget. Position 0 is exponential here, the `\Z` branch only
+   matches at 4, so the scan never got there. It now continues scanning.
+
+`RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
+JVM 320 / JS 126 are green.

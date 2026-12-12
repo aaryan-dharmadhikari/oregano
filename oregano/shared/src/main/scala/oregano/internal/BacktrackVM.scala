@@ -81,8 +81,13 @@ object BacktrackVM {
       */
     def find(prog: Prog, input: CharSequence): Boolean = {
         if (!prog.prefilter.mayContainMatch(input)) return false
-        try return RE2Machine(prog).find(input)
-        catch { case _: Throwable => () } // a zero-width assertion: the VM cannot lower it
+        // The Pike VM cannot lower a zero-width assertion, and it does not always *throw* on one:
+        // for `((?:[bc]*)+)+\u0000{2}|\Z` on "cccb" it returned `false` -- a wrong answer, not an
+        // exception -- so catching `Throwable` was not enough and `find` reported no match where
+        // java matches empty at the end of the input. Ask the program instead of the exception.
+        if (!prog.hasEmptyWidth)
+            try return RE2Machine(prog).find(input)
+            catch { case _: Throwable => () }
         val (loopId, numLoops) = prog.loopTable
         val len = input.length
 
@@ -97,9 +102,13 @@ object BacktrackVM {
                 try run(prog, loopId, numLoops, input, start, anchorEnd = false, budgetFor(prog, len - start))
                 catch {
                     case _: BudgetExceeded =>
-                        // the whole search is exponential, not just this start position
+                        // The search is exponential from here. Either way the *scan* continues:
+                        // returning the verdict for this start position was the bug -- on
+                        // `((?:[bc]*)+)+\u0000{2}|\Z` over "cccb" position 0 exhausts the budget, the
+                        // `\Z` branch only matches at 4, and the early `return` reported no match
+                        // where java matches empty at the end of the input.
                         if (prog.hasEmptyWidth)
-                            return run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L)
+                            run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L)
                         else return linearFrom(start)
                 }
             if (matched) return true

@@ -87,4 +87,20 @@ class RuntimeEngineTests extends AnyFlatSpec {
       }
     }
   }
+
+  it should "find an empty match at the end of input past a budget-exhausting prefix" in {
+    // CI's witness had a `\\Z` alternative; `$` is the same shape without the unicode escape, and
+    // it exercises the same path: the first branch exhausts the step budget at position 0, the
+    // second matches empty only at position 4. `BacktrackVM.find` used to `return` the first
+    // position's verdict, so the scan never reached the end and reported no match at all.
+    val re = "((?:[bc]*)+)+zz|$"
+    val in = "cccb"
+    val pr = Pattern.compile(re)
+    assert(BacktrackVM.find(ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount), in),
+        s"BacktrackVM.find missed the empty match at the end of '$in'")
+    assert(CPSMatcher.find(pr.pattern, pr.groupCount, in),
+        s"CPSMatcher.find missed the empty match at the end of '$in'")
+    assert(Regex.runtimeEngine(re).findFirstIn(in) == Some(""),
+        s"runtime find gave ${Regex.runtimeEngine(re).findFirstIn(in)}")
+  }
 }
