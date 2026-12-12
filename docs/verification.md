@@ -908,3 +908,12 @@ the inner group holding the span from the abandoned attempt. This engine keeps o
 their parent (`CaptureSanityProperties` asserts it), so the two cannot agree on that shape, and
 the capture-parity property test excludes patterns of the form "capture inside a capture inside a
 repetition" by inspecting the AST. Found on temurin 17 in CI, not locally.
+
+### java's own spans can be inconsistent; compare only where they are not
+
+The capture-parity property now compares a group's span to java's only when java's answer is
+consistent with its parent group: the child's span must be unset or lie inside the parent's. Two
+CI runs found shapes where it is not -- `(([abc]))+\H` on `"cb"` (child outside parent) and
+`([\u0000]*)(([bc]))*[\u0000-c]` on `"c"` (child set, parent unset) -- both consequences of java
+retaining an inner group's span from a repetition iteration it then abandoned. Where java disagrees
+with itself the test asserts only that our spans are well formed, which is the invariant we own.

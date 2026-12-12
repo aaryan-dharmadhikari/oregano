@@ -347,6 +347,21 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
   }
 
 
+
+  /** Which group encloses which, from the AST. Group 0 is the whole match. */
+  private def groupParents(p: Pattern): Map[Int, Int] = {
+    val m = scala.collection.mutable.Map.empty[Int, Int]
+    def walk(p: Pattern, parent: Int): Unit = p match {
+      case Pattern.Capture(idx, inner) => m(idx) = parent; walk(inner, idx)
+      case Pattern.Cat(ps)             => ps.foreach(walk(_, parent))
+      case Pattern.Alt(l, r)           => walk(l, parent); walk(r, parent)
+      case Pattern.Rep0(inner, _)      => walk(inner, parent)
+      case _                           => ()
+    }
+    walk(p, 0)
+    m.toMap
+  }
+
   /** A capture nested inside a capture that is itself inside a repetition -- `((a))+`.
     *
     * java is not a usable oracle for the *inner* span of that shape: when the repetition's final
@@ -386,6 +401,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       else if (jp.isSuccess && pr.isDefined) {
         val (parsed, _) = pr.get
         val ncap        = parsed.groupCount // java groups + 1 (includes group 0)
+        val parents     = groupParents(parsed.pattern)
         val matcher     = jp.get.matcher(in)
         val caps        = CPSMatcher.matchesWithCaps(parsed.pattern, parsed.groupCount, in)
         def javaSpan(i: Int): (Int, Int) =
@@ -398,6 +414,15 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
             while (i < ncap) {
               val (js, je) = javaSpan(i)
               val (os, oe) = (arr(2 * i), arr(2 * i + 1))
+              // java keeps the spans of an inner group from a repetition iteration it then
+              // abandoned, so its own answer can be inconsistent: the child has a span while the
+              // parent is unset (`([\\u0000]*)(([bc]))*[\\u0000-c]` on "c": java says group 3 is
+              // (0,1) and group 2 is (-1,-1)), or the child's span lies outside the parent's.
+              // Comparing against that would be encoding java's leftover state, so where java is
+              // inconsistent with itself we only assert that our own spans are well formed.
+              val parent     = parents.getOrElse(i, 0)
+              val (ps, pe)   = if (parent == i) (-1, -1) else javaSpan(parent)
+              val javaIsSane = i == 0 || js == -1 || (ps != -1 && js >= ps && je <= pe)
               if (js == -1 && os != -1) {
                 // The one documented divergence, stated per group instead of by
                 // skipping whole patterns: java unsets the groups of a repetition
@@ -410,8 +435,10 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
                 withClue(s"slot $i: java unset, Oregano ($os, $oe)\n") {
                   os shouldBe oe
                 }
-              } else {
+              } else if (javaIsSane) {
                 (os, oe) shouldBe (js, je)
+              } else {
+                if (os != -1) os should be <= oe
               }
               i += 1
             }
