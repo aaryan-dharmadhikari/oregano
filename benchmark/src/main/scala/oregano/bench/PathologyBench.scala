@@ -65,25 +65,31 @@ object PathologyBench {
   private def javaVerdict(jp: JPattern, in: String): Option[Double] =
     timeMs(1, JavaBudget) { jp.matcher(in).matches() }
 
-  /** Growth over the *last* two sizes where the timer is trustworthy: below ~0.05 ms a
-    * ratio is mostly jitter, and a first size that has not yet hit a fallback budget
-    * would otherwise produce a huge ratio from a constant-time tail.
+  /** Growth *per size step*: the geometric mean of the consecutive ratios, over the sizes
+    * where the timer is trustworthy (below ~0.05 ms a ratio is mostly jitter).
+    *
+    * Two earlier versions of this were wrong in instructive ways. The last ratio alone read
+    * a single GC pause in a sub-millisecond series as "!!! exponential". The median ratio
+    * read an *alternating* series (budget fires on one size, not the next) as "!! steep"
+    * because half its ratios were large. First-to-last, root-ed by the number of steps,
+    * is insensitive to both: a family that really is exponential has that growth at every
+    * step and survives the root; a series that doubles once and then flattens does not.
     */
   private def growth(xs: List[Double]): Double = {
     val trust = xs.filter(_ > 0.05)
-    if (trust.length < 2) 0.0
-    else {
-      val List(a, b) = trust.takeRight(2)
-      if (a <= 0.0) 1.0 else b / a
-    }
+    if (trust.length < 2) return 0.0
+    val first = trust.head
+    if (first <= 0.0) return 1.0
+    math.pow(trust.last / first, 1.0 / (trust.length - 1))
   }
 
+  /** `f` is growth per size step, so the thresholds are per step, not per sweep. */
   private def classify(f: Double, maxMs: Double): String =
     if (f == 0.0) "n/a"
-    else if (maxMs < 0.1) "fast (<0.1ms)"
-    else if (f < 1.6) "linear"
-    else if (f < 3.5) "? superlinear"
-    else if (f < 8.0) "!! steep"
+    else if (maxMs < 1.0) "fast (<1ms)"
+    else if (f < 1.3) "linear"
+    else if (f < 1.8) "? superlinear"
+    else if (f < 3.0) "!! steep"
     else "!!! exponential"
 
   def main(args: Array[String]): Unit = {
@@ -104,6 +110,10 @@ object PathologyBench {
             case (family, mk) =>
               val inputs = Sizes.map(n => mk(n))
               def sweep(f: String => Boolean): (List[Option[Double]], Double, String) = {
+                // warm up on every size before any of them is timed: at these sizes the
+                // first call into a pattern-dominated engine is mostly JIT, and it was
+                // showing up as superlinear growth that vanished on the next size
+                inputs.foreach(in => f(in))
                 val times = inputs.map(in => timeMs(3, TimeBudget)(f(in)))
                 val vals  = times.flatten
                 val g     = growth(vals)
@@ -125,9 +135,9 @@ object PathologyBench {
                 f"| `$re` | $family | $cCps ($gCps%.1f) | $cVm ($gVm%.1f) | $cRe2 ($gRe2%.1f) | ${jshow(tJava)} |"
               rows += line
               println(s"$re [$family]")
-              println(s"  cps  ${show(tCps)}   growth ${gCps}%.2f  $cCps")
-              println(s"  vm   ${show(tVm)}   growth $gVm%.2f  $cVm")
-              println(s"  re2  ${show(tRe2)}   growth $gRe2%.2f  $cRe2")
+              println(f"  cps  ${show(tCps)}   growth $gCps%.2f  $cCps")
+              println(f"  vm   ${show(tVm)}   growth $gVm%.2f  $cVm")
+              println(f"  re2  ${show(tRe2)}   growth $gRe2%.2f  $cRe2")
               println(s"  java ${jshow(tJava)}")
               println()
           }
