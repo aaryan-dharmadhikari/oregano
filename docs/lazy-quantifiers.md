@@ -3,7 +3,7 @@
 **Implemented.** `a*?`, `a+?`, `a??`, `a{2,3}?` parse and behave as java does, verified by
 `LazyParity`: 1260 runtime cases (every input of length 0-5 over `{a,b}` for twenty patterns,
 comparing verdicts, find extents and capture spans against `java.util.regex`, on both Oregano
-engines) and 189 staged cases. `LazyModelCases` adds 20,399 cases from patterns proposed by Kimi,
+engines), 315 staged cases, and 1260 `findPrefixOf` plus 1260 full-match capture comparisons. `LazyModelCases` adds 20,399 cases from patterns proposed by Kimi,
 Ergo and Hy4, run over all inputs to length 5 over `{a,b,c}`; the one extra capture divergence it
 found is java's, not Oregano's, and is recorded in §9.12 of `verification.md`. This note is kept as
 the record of what the change touches and what the first three drafts of it got wrong; the sections

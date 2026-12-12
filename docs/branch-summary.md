@@ -1,7 +1,7 @@
 # Branch summary: `staging/integration`
 
 Merging nine unit branches (`u1`–`u9`), the verification work behind `docs/verification.md`,
-and the performance/robustness pass that followed. State at the time of writing: **338 tests on the
+and the performance/robustness pass that followed. State at the time of writing: **339 tests on the
 JVM, 0 failed, 0 pending**; **132 green on Scala.js**; Native compiles and tests in CI; `formal/`
 builds with no `sorry`; CI green on all five legs (JVM 11/17/21, JS, Native) under `-Werror`.
 
@@ -119,7 +119,7 @@ above.
 ## What it does not do
 
 - **Lazy quantifiers are implemented** (`LOOP_LAZY`, `Regex.Lazy`, `LazyParity`: 1260 runtime and
-  189 staged comparisons against java; `docs/lazy-quantifiers.md` is the design record). Two the
+  315 staged comparisons against java; `docs/lazy-quantifiers.md` is the design record). Two the
   other way: `a**` and `[a-\d]` are accepted where java rejects them.
 - No ReDoS *immunity*: the backtracking engines are exponential by construction. The claim is
   that the budget bounds the damage, not that the search is linear. `CPSMatcher` on nested
@@ -142,7 +142,7 @@ above.
 
 ```bash
 # JDK 21 and sbt on PATH, -Xmx1200m for the test JVM
-CI=true sbt oregano/test       # 338 tests; CI=true is what turns on -Werror
+CI=true sbt oregano/test       # 339 tests; CI=true is what turns on -Werror
 CI=true sbt oreganoJS/test     # 132 tests; the java-oracle suites are JVM-only by design
 CI=true sbt "oreganoNative/Test/compile"   # no clang locally; CI runs the suite
 sbt "benchmark/runMain oregano.bench.PathologyBench"    # the pathology report

@@ -799,7 +799,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **338 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **339 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
@@ -938,7 +938,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 338 / JS 132 are green.
+JVM 339 / JS 132 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1019,12 +1019,12 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 338 tests on the JVM, 132 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 339 tests on the JVM, 132 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
 1. ~~**Lazy quantifiers.**~~ Done (§9.10): `Regex.Lazy`, `Pattern.Rep0.lazyQ`, `LOOP_LAZY`, and
-   `LazyParity`'s 1260 runtime + 189 staged comparisons, plus `LazyModelCases`' 20,399 model-suggested
+   `LazyParity`'s 1260 runtime + 315 staged comparisons, 1260 prefixes and 1260 full-match capture sets, plus `LazyModelCases`' 20,399 model-suggested
    cases. `docs/lazy-quantifiers.md` keeps the design record.
 2. **`matchesWithCaps` when the linear engine cannot report spans.** §4b's budgeted fallback covers
    matching, not this one call; the measurement is in `CapsBudgetProbe` and the wording in §4b is
@@ -1032,7 +1032,7 @@ remaining items are features rather than finishing work, in the order I would ta
 3. **Backreferences, lookaround, atomic and possessive groups.** Absent from the front end. Lazy
    quantifiers are in front of these because they need no new matching power, only a different order.
 
-### 9.10 Lazy quantifiers: 1260 runtime and 189 staged comparisons
+### 9.10 Lazy quantifiers: 1260 runtime, 315 staged, prefixes and full captures
 
 `a*?`, `a+?`, `a??`, `a{2,3}?` are implemented rather than rejected (`docs/lazy-quantifiers.md`).
 Four things made it less mechanical than it looks:
@@ -1051,7 +1051,9 @@ Four things made it less mechanical than it looks:
 - **Verdicts prove nothing.** `a*?` and `a*` both *match* `"aaa"`, and `a*?b` finds `(0,4)` on
   `"aaab"` exactly as `a*b` does, because laziness does not move the start position. `LazyParity`
   therefore compares find extents and capture spans, not just `matches`, over every input of
-  length 0-5 for twenty patterns, on both engines and on three staged patterns.
+  length 0-5 for twenty patterns, on both engines and on five staged patterns. It also compares
+  `findPrefixOf` and `matchesWithCaps` over the same corpus (1260 comparisons each); those use the
+  runtime engine explicitly, because `Regex.runtime` is the JDK-backed fallback.
 
 ### 9.11 A large counted repetition could not be lowered, and the fallback hung
 

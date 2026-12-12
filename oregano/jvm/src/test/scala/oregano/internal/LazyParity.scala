@@ -50,13 +50,14 @@ class LazyParity extends AnyFlatSpec with Matchers {
       val pr   = Pattern.compile(re)
       val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
       val ncap = pr.groupCount
+      val rt   = Regex.runtimeEngine(re)
       inputs.foreach { in =>
         withClue(s"/$re/ on '$in': ") {
           val javaVerdict = java.util.regex.Pattern.compile(re).matcher(in).matches()
-          Regex.runtime(re).matches(in) shouldBe javaVerdict
+          rt.matches(in) shouldBe javaVerdict
 
           val expected = javaFind(re, in)
-          val found    = Regex.runtime(re).findFirstIn(in)
+          val found    = rt.findFirstIn(in)
           found shouldBe expected.map(s => in.substring(s(0), s(1)))
 
           // the linear engine, when it can lower the program
@@ -115,6 +116,50 @@ class LazyParity extends AnyFlatSpec with Matchers {
     check("a??b", (in: String) => "a??b".regex.findFirstIn(in), (in: String) => "a??b".regex.matches(in))
     check("(?:a|b)??c", (in: String) => "(?:a|b)??c".regex.findFirstIn(in), (in: String) => "(?:a|b)??c".regex.matches(in))
     info(s"$n staged lazy cases agreed with java")
+  }
+
+  it should "report the same prefix and full-match captures as java" in {
+    var prefixCompares = 0
+    var capCompares = 0
+    corpus.foreach { re =>
+      val rt = Regex.runtimeEngine(re)
+      val jp = java.util.regex.Pattern.compile(re)
+      inputs.foreach { in =>
+        withClue(s"prefix /$re/ on '$in': ") {
+          val jm = jp.matcher(in)
+          val expected = if (jm.lookingAt()) Some(in.substring(jm.start, jm.end)) else None
+          rt.findPrefixOf(in) shouldBe expected
+          prefixCompares += 1
+        }
+        withClue(s"matchesWithCaps /$re/ on '$in': ") {
+          val jm = jp.matcher(in)
+          val expected = if (jm.matches()) Some((0 to jm.groupCount).flatMap(i => List(jm.start(i), jm.end(i))).toArray) else None
+          val got = rt.matchesWithCaps(in)
+          (got.isDefined, expected.isDefined) match {
+            case (false, false) => ()
+            case (true, true) =>
+              val g = got.get
+              val w = expected.get
+              assert(g(0) == w(0) && g(1) == w(1),
+                s"group 0 ${(g(0), g(1))} vs java ${(w(0), w(1))}")
+              if (!re.contains("{")) {
+                val pr = Pattern.compile(re)
+                var i = 1
+                while (i < g.length / 2 && i < w.length / 2) {
+                  if (!insideRepetition(pr.pattern, i))
+                    assert(g(2 * i) == w(2 * i) && g(2 * i + 1) == w(2 * i + 1),
+                      s"group $i ${(g(2 * i), g(2 * i + 1))} vs java ${(w(2 * i), w(2 * i + 1))}"): Unit
+                  i += 1
+                }
+              }
+            case _ => fail(s"verdict ${got.isDefined} vs java ${expected.isDefined}")
+          }
+          capCompares += 1
+        }
+      }
+    }
+    info(s"$prefixCompares lazy prefixes and $capCompares lazy full-match capture sets agreed with java")
+    assert(prefixCompares > 1200 && capCompares > 1200, s"only $prefixCompares/$capCompares comparisons ran")
   }
 
   it should "refuse the fast path exactly when there is a lazy loop" in {
