@@ -481,6 +481,17 @@ per property compare against `java.util.regex`.
 1,574 ms → 1.6 ms; the staged path lands at 0.03–0.05 ms for all five pathological
 patterns, independent of n.
 
+**Staged code size.** The staged matcher threads its continuation by splicing, so an
+`ALT` duplicates the continuation into both branches and the generated code is exponential
+in the number of alternations along a path. `(a?){12}b` is twelve nested alternations: it
+used to exhaust the compiler's heap (and, once `NOP` was handled, did so reliably).
+`BacktrackingProgMatcher` now counts expansions and, past 20 000, the macro emits a
+warning and builds the **runtime** matcher instead of the staged one — `X.regex` always
+produces something that works. The runtime matcher delegates to `java.util.regex` for
+`matches`/`find`/`split` (Oregano's `CPSMatcher` answers `matchesWithCaps`), which is why
+these patterns are fast rather than merely bounded: measured 0.02–2 ms across n = 12…24 on
+`(a?){12}b` and `(a|a?){8}b`.
+
 **Exclusions.** It buys nothing when the required characters *are* present — the
 exponential remains, and §4's linear-engine claim is unaffected. `docs/pathology-report.md`
 measures exactly that boundary: `(a?){12}b` and `(a|a?){8}b` grew 247× and 448× per two

@@ -66,7 +66,7 @@ private object BacktrackingProgMatcher {
     // `k` is the continuation: the staged "rest of the match" invoked when control
     // reaches `end`. Threading it lets an inner loop's exit see the outer context
     // (the bug with nested loops was that exits at a loop boundary just returned `pos`).
-    private def compile(prog: Prog, pc: Int, end: Int, input: Expr[CharSequence], noCaps: Int, pos: Expr[Int], cap: Option[Expr[Array[Int]]], wholeMatch: Boolean, k: Expr[Int] => Expr[Int])(using Quotes): Expr[Int] = {
+    private def compile0(prog: Prog, pc: Int, end: Int, input: Expr[CharSequence], noCaps: Int, pos: Expr[Int], cap: Option[Expr[Array[Int]]], wholeMatch: Boolean, k: Expr[Int] => Expr[Int])(using Quotes): Expr[Int] = {
         if (pc == end) k(pos)
         else {
             val inst = prog.getInst(pc)
@@ -85,6 +85,11 @@ private object BacktrackingProgMatcher {
                             $pos
                         }
                 case InstOp.FAIL => '{ -1 }
+
+                // A NOP is a splice point (counted repetition expands to a chain of them):
+                // zero width, one successor, nothing to record.
+                case InstOp.NOP =>
+                    compile(prog, inst.out, end, input, noCaps, pos, cap, wholeMatch, k)
 
                 case InstOp.ALT =>
                     val leftExpr = compile(prog, inst.out, end, input, noCaps, pos, cap, wholeMatch, k)
@@ -194,7 +199,40 @@ private object BacktrackingProgMatcher {
         }
     }
 
-    def genMatcher(prog: Prog)(using Quotes): Expr[CharSequence => Boolean] = '{
+    /** How many instructions a single staged matcher may expand into.
+      *
+      * The continuation is threaded by splicing, so an `ALT` duplicates the continuation
+      * into both branches: code size is exponential in the number of alternations along a
+      * path. `(a?){12}b` is 12 nested alternations and expands to gigabytes -- it used to
+      * exhaust the compiler's heap (and, with a NOP fix in place but no guard, did exactly
+      * that). A limit converts an OOM into a diagnostic.
+      */
+    private val MaxStagedNodes = 20000
+
+    private def compile(prog: Prog, pc: Int, end: Int, input: Expr[CharSequence], noCaps: Int,
+                        pos: Expr[Int], cap: Option[Expr[Array[Int]]], wholeMatch: Boolean,
+                        k: Expr[Int] => Expr[Int])(using Quotes): Expr[Int] = {
+        nodeCount += 1
+        if (nodeCount > MaxStagedNodes)
+            throw new StagedTooLarge(
+                s"staged matcher exceeded $MaxStagedNodes instruction expansions " +
+                "(alternations duplicate the continuation)")
+        compile0(prog, pc, end, input, noCaps, pos, cap, wholeMatch, k)
+    }
+
+    private var nodeCount = 0
+
+    /** Thrown when a pattern expands to more staged code than `MaxStagedNodes`; the caller
+      * turns it into a runtime matcher rather than a compile error.
+      */
+    final class StagedTooLarge(msg: String) extends Exception(msg)
+
+    def genMatcher(prog: Prog)(using Quotes): Expr[CharSequence => Boolean] = {
+        nodeCount = 0
+        genMatcher0(prog)
+    }
+
+    private def genMatcher0(prog: Prog)(using Quotes): Expr[CharSequence => Boolean] = '{
         val pf = ${Expr(prog.prefilter)}
         (input: CharSequence) =>
             if (!pf.mayFullMatch(input)) false
@@ -204,7 +242,12 @@ private object BacktrackingProgMatcher {
             }
     }
 
-    def genMatcherWithCaps(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = '{
+    def genMatcherWithCaps(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = {
+        nodeCount = 0
+        genMatcherWithCaps0(prog)
+    }
+
+    private def genMatcherWithCaps0(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = '{
         val pf = ${Expr(prog.prefilter)}
         (input: CharSequence) =>
             if (!pf.mayFullMatch(input)) None
@@ -218,7 +261,12 @@ private object BacktrackingProgMatcher {
             }
     }
 
-    def genPrefixFind(prog: Prog)(using Quotes): Expr[(Int, CharSequence) => Int] = '{
+    def genPrefixFind(prog: Prog)(using Quotes): Expr[(Int, CharSequence) => Int] = {
+        nodeCount = 0
+        genPrefixFind0(prog)
+    }
+
+    private def genPrefixFind0(prog: Prog)(using Quotes): Expr[(Int, CharSequence) => Int] = '{
         val pf = ${Expr(prog.prefilter)}
         (startPos: Int, input: CharSequence) =>
             // the prefix/suffix claims are about position 0, so only consult them there

@@ -27,14 +27,38 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
             // and docs/backoffs-completeness.md). There is no longer a class of patterns that
             // needs the CPS fallback, so we always stage Prog. (`CPSMatcher` survives only as
             // a differential-test oracle.)
-            val backtrackingMatcherWithCapsExpr: Expr[CharSequence => Option[Array[Int]]] =
-                BacktrackingProgMatcher.genMatcherWithCaps(prog)
+            // Staging is not always possible: the continuation is threaded by splicing,
+            // so an alternation duplicates it into both branches and the generated code
+            // size is exponential in the number of alternations along a path. `(a?){12}b`
+            // is twelve nested alternations and used to exhaust the compiler's heap.
+            // When the expansion blows the budget, fall back to the runtime matcher
+            // instead of failing the build: `X.regex` should always produce something
+            // that works, and the runtime matcher is correct, just not specialised.
+            val staged: Option[(Expr[CharSequence => Option[Array[Int]]],
+                                Expr[CharSequence => Boolean],
+                                Expr[(Int, CharSequence) => Int])] =
+                try Some((BacktrackingProgMatcher.genMatcherWithCaps(prog),
+                          BacktrackingProgMatcher.genMatcher(prog),
+                          BacktrackingProgMatcher.genPrefixFind(prog)))
+                catch {
+                    case e: BacktrackingProgMatcher.StagedTooLarge =>
+                        report.warning(s"pattern is too large to stage (${e.getMessage}); " +
+                            "using the runtime matcher for it")
+                        None
+                }
 
-            val backtrackingMatcherExpr: Expr[CharSequence => Boolean] =
-                BacktrackingProgMatcher.genMatcher(prog)
+            // an early exit keeps the rest of this branch at its existing indentation
+            staged match
+                case None    => return '{ oregano.Regex.runtime(${Expr(s)}) }
+                case Some(_) => ()
 
-            val backtrackingPrefixFinderExpr: Expr[(Int, CharSequence) => Int] =
-                BacktrackingProgMatcher.genPrefixFind(prog)
+            val (capsE, matchesE, prefixE) = staged.get
+
+            val backtrackingMatcherWithCapsExpr: Expr[CharSequence => Option[Array[Int]]] = capsE
+
+            val backtrackingMatcherExpr: Expr[CharSequence => Boolean] = matchesE
+
+            val backtrackingPrefixFinderExpr: Expr[(Int, CharSequence) => Int] = prefixE
             // useful for debugging:
             // val backtrackCPSMatcherExpr = CPSMatcher.genMatcherPattern(p)
             // val backtrackingCPSMatcherWithCaps = CPSMatcher.genMatcherPatternWithCaps(p, groupCount)
