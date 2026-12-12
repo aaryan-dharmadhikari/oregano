@@ -522,6 +522,19 @@ found a real bug: `split` had ignored java's rules about the leading empty piece
 trailing empty pieces, so `"ab".split("(?:a+)+b")` gave `["", ""]` where java gives `[]`
 and `"abc"` gave `["c"]` where java gives `["", "c"]`.
 
+**Character classes, exhaustively.** `parser.scala` carries a FIXME about "non-exhaustive
+sets", and class membership is where the `Diet[Int]` range arithmetic lives.
+`CharClassProperties` matches 17 classes — negation, adjacent ranges, `[\w-]`, `[\t-\r]`,
+`\D`/`\W`/`\S` — against *every* character U+0000…U+00FF on both the staged path and the
+runtime engine: 8 704 comparisons, all agreeing with java. The FIXME is about `keyChars`
+metacharacter coverage rather than class membership, which is why no class disagrees.
+
+One real gap fell out of writing it: `"[\]]".regex` **does not compile**, where java reads it
+as a class containing `]`. It is absent from that test because a compile error cannot be
+asserted at runtime, so it is recorded here instead. `Regex.runtime("[\]]")` (java-backed)
+accepts it, so the defect is in the staged parser's handling of an escaped `]` inside a
+class.
+
 **Which match is reported.** The unanchored Pike VM is the most recently changed code and
 was the least covered -- `RuntimeEngineTests` compares it to java on seven patterns ×
 fourteen hand-picked inputs. `RuntimeEngineFindProperties` samples instead: the same seven
