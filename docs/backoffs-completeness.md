@@ -57,6 +57,31 @@ that lives on another chain `C′ ≠ C` is unreachable. ∎
 - `(b*)*bc` on `"bbc"`: greedy eats `bb` (width 2) ⟹ `C = {2,0}`; the match needs
   position **1** (the inner loop giving one `b` back), and `1 ∉ C`.
 
+### Machine-checked
+
+The sufficiency half of Theorem 1 is proved in Lean 4 under `formal/` (no Mathlib;
+`lake build` is the check, `formal/Check.lean` prints the axiom profile). The model is
+a position model: a loop body `B` carries a single width `w`, and "the continuation
+accepts at `p`" is an opaque predicate `K p`.
+
+- `cps_iff` — greedy CPS succeeds iff some `k` iterations land on a position where `K`
+  holds. The CPS side is not assumed: it is *derived* from induction on the number of
+  iterations, so the theorem is about the mechanism, not just about arithmetic.
+- `positions_are_progression` — every position the CPS walk can reach is
+  `start + k·w`, i.e. the reachable set is the progression, not a subset of it.
+- `backoffs_misses` — for the unequal-width witness (`(a|ab)`), the greedy chain omits
+  the position the match needs; `cps_finds` — CPS reaches it; `fuel_cannot_help` —
+  adding retry budget does not recover it, because the position is not on the chain.
+- `backoffs_incomplete` — the two together, as one statement about `(a|ab)`.
+
+What this does **not** establish: necessity *in general*. `backoffs_incomplete` is
+proved for the concrete witness by `decide`, not by induction over an arbitrary
+ambiguous body, so it is a machine-checked counterexample rather than the full "iff".
+Theorem 2 is not formalised at all — it quantifies over every complete mechanism and
+would need a cost model to state. Both gaps are stated in `formal/README.md` too;
+nothing in the suite depends on the Lean development, so the two cannot drift silently
+into disagreeing.
+
 ## Theorem 2 (no structural mechanism beats CPS off the boundary)
 
 This is the companion result, and the reason the recursive/CPS path is not a

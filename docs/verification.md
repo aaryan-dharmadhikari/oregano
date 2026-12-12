@@ -559,7 +559,9 @@ mean, rather than only that they pass in one configuration:
 
 - **Whole test task, JVM.** `oregano/test` in the merged tree: 281 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
-  0 pending. The five suites coexist with the repo's existing ~135 tests
+  0 pending. Run three times back to back, it produced that same line each time, so
+  the suite itself is not flaky -- which matters here, because a suite that polices
+  determinism and then fails at random would be worthless. The five suites coexist with the repo's existing ~135 tests
   and add a few seconds of wall-clock, dominated by invariant 5's two exhaustive
   sweeps.
 - **The three shared suites on Scala.js.** `oreganoJS/testOnly` of
