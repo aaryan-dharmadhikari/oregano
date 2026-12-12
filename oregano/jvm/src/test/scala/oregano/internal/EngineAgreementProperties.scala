@@ -211,8 +211,10 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
           val quantified = i + 1 < re.length &&
             (re.charAt(i + 1) == '*' || re.charAt(i + 1) == '+' || re.charAt(i + 1) == '{')
           val isCapturing = open + 1 >= re.length || !re.startsWith("?:", open + 1)
-          val zeroWidth = body.contains("\\b") || body.contains("\\B") ||
-            body.contains("^") || body.contains("$")
+          // every zero-width construct the parser accepts: the word boundaries plus the
+          // input anchors. `\Z` was missing at first and `[a]*((\Z))*` on "" walked
+          // straight through the gap, which is how a skip-list earns its keep.
+          val zeroWidth = List("\\b", "\\B", "\\A", "\\z", "\\Z", "^", "$").exists(body.contains)
           if (quantified && isCapturing && zeroWidth) hit = true
         }
       }

@@ -228,7 +228,7 @@ private object parsers {
         '*' #> Rep0.apply <|> '+' #> Rep1.apply <|> '?' #> Opt.apply <|> countedRep
     ) <~ notFollowedBy('?')
     lazy val predefinedEsc: Parsley[Regex] = atomic('\\' ~> predefined)
-lazy val predefined: Parsley[Regex] = choice[Regex](
+    lazy val predefined: Parsley[Regex] = choice[Regex](
         // zero-width assertions (java: `\b`/`\B` are Bound, `\A` is Begin, `\z` is End, `\Z` is
         // the same node as a non-MULTILINE `$`). Inside a class they remain unsupported.
         (WordBoundary from 'b'),

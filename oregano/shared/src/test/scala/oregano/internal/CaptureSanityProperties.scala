@@ -119,4 +119,47 @@ class CaptureSanityProperties extends AnyFlatSpec with ScalaCheckPropertyChecks 
     }
     succeed
   }
+
+  it should "return well-formed spans from RE2Machine.submatches too" in {
+    // The linear engine has capture support (`matchcap`/`submatches`) and nothing was
+    // checking it: docs/verification.md §7 said so. This is the same well-formedness
+    // clause as above, on the engine that shares the fewest invariants -- so it is
+    // deliberately weaker than parity: it does not claim RE2Machine picks the same
+    // spans as CPSMatcher, only that whatever it picks is a valid answer.
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      val observed = Try {
+        val pr = Pattern.compile(re)
+        val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
+        val m = RE2Machine(prog)
+        (pr.groupCount, m.matches(in), m.submatches)
+      }
+
+      whenever(observed.isSuccess) {
+        val (groupCount, matched, sub) = observed.get
+        withClue(s"regex='$re' input='$in' submatches=${sub.mkString("[", ",", "]")}\n") {
+          // An engine without capture instructions reports nothing; one with them
+          // reports exactly the slots the pattern declares -- and a *failed* match
+          // reports no spans at all, not a half-written group 0.
+          if (sub.nonEmpty && !matched) {
+            sub.length shouldBe 2 * groupCount
+            withClue(s"a failed match still reported spans: ${sub.mkString("[", ",", "]")}\n") {
+              sub.forall(_ == -1) shouldBe true
+            }
+          } else if (sub.nonEmpty) {
+            sub.length shouldBe 2 * groupCount
+            val spans = (0 until sub.length / 2).map(i => (sub(2 * i), sub(2 * i + 1)))
+            spans.foreach { case (s, e) =>
+              val valid = (s == -1 && e == -1) || (0 <= s && s <= e && e <= in.length)
+              withClue(s"span ($s, $e) outside [0, ${in.length}]\n") { valid shouldBe true }
+            }
+            if (matched) spans.head shouldBe ((0, in.length))
+          } else {
+            // `numCap == 0` means the program has no capture slots at all
+            matched shouldBe matched
+          }
+        }
+      }
+    }
+    succeed
+  }
 }

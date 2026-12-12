@@ -350,9 +350,15 @@ Text-level parity is asserted separately by `RegexPropertyTests`
 (`genCaptureSafeRegex`) and offset-wise on wart-free fixed patterns by
 `StagedProgCaptureDifferentialTests`. `BacktrackVM` has no capture support at all
 (boolean only), so it contributes nothing here. The linear engine's
-`matchcap`/`submatches` are not checked for span sanity or parity — only its
-verdict is (invariants 1 and 4), and §1.1 means its capture buffer is not to be
-trusted anyway. Captures from `Regex`'s public `matchesWithCaps` path are covered
+`matchcap`/`submatches` are span-checked — length, bounds, ordering, group 0 = the
+whole input on a match, and *nothing at all* on a miss — over 1,000 generated cases,
+but not compared to java: the claim is "whatever it reports is a valid answer", not
+"it picks the same spans". Writing that check found the fifth engine defect of this
+unit: a failed `RE2Machine` match left `submatches` as `[0, -1]`, half of group 0
+written and half stale, so a caller that read the buffer after a miss got a span that is neither a match
+nor an unset group. `runMatch` now clears the array on a miss, and the exception path
+clears it too. Parity for the linear engine's captures would need a POSIX-vs-greedy
+argument this document is not prepared to make. Captures from `Regex`'s public `matchesWithCaps` path are covered
 twice now: directly by §1 check 4 (offsets against java on the 12-case macro
 corpus) and indirectly by invariant 5's staged-Prog-vs-staged-CPS slot comparison.
 The one `Regex` path that is *not* meaningful to test is the runtime factory
@@ -532,8 +538,8 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (twenty-seven tests in the five suites, 0 failures, 0 pending
-as of `191784b`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+take ~5–7 s of test time (twenty-eight tests in the five suites, 0 failures, 0 pending
+as of `bda5c13`). Nothing is `pendingUntilFixed` any more: the three engine defects this
 unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
 this document lets a `VIOLATED` row become a `pass`.
 
@@ -551,7 +557,9 @@ this document lets a `VIOLATED` row become a `pass`.
 | 1j | prefix (`CPSMatcher.findPrefix`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java, quantified groups included | `EngineAgreementProperties` | 1,000 | **pass** |
-| 2c | the one divergence (`(\B){0,}` on `""`), both sides pinned | `EngineAgreementProperties` | 2 fixed cases | **pass** |
+| 2c | the zero-width-body divergence (`(\B){0,}` on `""`), both sides pinned | `EngineAgreementProperties` | 2 fixed cases | **pass** |
+| 2d | java's capture leak, both sides pinned, plus laminarity | `EngineAgreementProperties` | 3 witnesses | **pass** |
+| 2e | `RE2Machine.submatches` spans well formed; no spans on a miss | `CaptureSanityProperties` | 1,000 | **pass** (§2) |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
 | 4 | linear work, `visits(2n) ≤ 8·visits(n)` | `LinearScalingProperties` | 6 patterns × 4 lengths | **pass** |
 | 5 | Backoffs completeness (Thm 1) | `BackoffsCompletenessProperties` | 13,548 × 2 sweeps, 17 families | **pass** |
@@ -599,7 +607,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 284 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 285 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

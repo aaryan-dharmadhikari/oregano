@@ -219,6 +219,9 @@ class RE2Machine(val prog: Prog) extends Machine {
                 // a verdict that never evaluated it -- see docs/verification.md §1.3.
                 q0.clear()
                 q1.clear()
+                // ...and the spans too: a failed call must not leave a half-written
+                // capture array behind for the next caller to read (docs/verification.md §2).
+                matchcap.indices.foreach(i => matchcap(i) = -1)
                 throw e
         }
 
@@ -240,6 +243,12 @@ class RE2Machine(val prog: Prog) extends Machine {
             val tmp = runq; runq = nextq; nextq = tmp
         }
         //println(matchcap.mkString(","))
-        if (anchorEnd) matchcap(1) == input.length else matchcap(1) != -1
+        val verdict = if (anchorEnd) matchcap(1) == input.length else matchcap(1) != -1
+        // A failed match reports no spans at all. Without this, group 0 keeps the `0`
+        // start written by `add` and reads back as the malformed span `(0, -1)`, which
+        // is neither a match nor "unset" -- found by the span-sanity property in
+        // CaptureSanityProperties.
+        if (!verdict) matchcap.indices.foreach(i => matchcap(i) = -1)
+        verdict
     }
 }
