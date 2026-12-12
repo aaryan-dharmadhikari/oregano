@@ -92,11 +92,26 @@ inputs — not because the search got better, but because it no longer starts.
   suites compare 1,000 generated cases per property against `java.util.regex`, so a
   wrong condition shows up as a lost match, not as a slow one.
 
+## What the bench found instead
+
+`docs/pathology-report.md` (from `benchmark/.../PathologyBench.scala`) sweeps thirty
+patterns on two input families and separates "fast because the prefilter fired" from
+"fast because the algorithm is linear". Two families that the prefilter *cannot* help
+with turned up — `(a?){12}b` and `(a|a?){8}b` on an input that contains the required
+literal — where `BacktrackVM` grows 247× and 448× per two characters of input.
+
+On both, `RE2Machine` is linear (1.0–1.2×).
+
 ## Next, in order of value
 
-1. **`First`-style bitmap**: reject on `input.charAt(0)` alone. Cheap, and it covers the
-   patterns where the required characters are common but the first character is not.
-2. **A real literal search** for the longest required literal (Boyer–Moore–Horspool),
+1. **Budgeted fallback to the linear engine.** Run the backtracker under a step budget;
+   if it is exceeded, finish on `RE2Machine`. Oregano already has both engines, and the
+   bench above is the argument: 448× versus 1.0× on the same pattern. This is the only
+   item on the list that addresses the exponential itself rather than rejecting around
+   it, and it is what java *cannot* do.
+2. **`First`-style bitmap**: done — `Prefilter.first` now rejects on `input.charAt(0)`
+   (java's `First` node), capped at 64 characters so `.` and large classes make no claim.
+3. **`find`/`split` on the staged path**: done — `macro.scala` consults `mayContainMatch`
+   once before the loop instead of per position.
+4. **A real literal search** for the longest required literal (Boyer–Moore–Horspool),
    instead of a per-character membership scan.
-3. **`find` on the staged path**: `macro.scala` loops over start positions; it should
-   consult `mayContainMatch` once before the loop, which it does not yet do.

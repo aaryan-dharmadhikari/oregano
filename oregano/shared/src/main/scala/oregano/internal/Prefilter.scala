@@ -31,22 +31,32 @@ private[internal] final case class Prefilter(
     minLength: Int,
     prefix: String,
     suffix: String,
-    required: Set[Int]
+    required: Set[Int],
+    first: Set[Int]
 ) {
-  def isEmpty: Boolean = minLength == 0 && prefix.isEmpty && suffix.isEmpty && required.isEmpty
+  def isEmpty: Boolean =
+    minLength == 0 && prefix.isEmpty && suffix.isEmpty && required.isEmpty && first.isEmpty
 
   /** Necessary conditions for `matches` (anchored at both ends). */
   def mayFullMatch(input: CharSequence): Boolean =
     input.length >= minLength && hasAllRequired(input) &&
-      startsWithPrefix(input) && endsWithSuffix(input)
+      startsWithPrefix(input) && startsWithFirstChar(input) && endsWithSuffix(input)
 
   /** Necessary conditions for `lookingAt` (anchored at the start only). */
   def mayStartMatch(input: CharSequence): Boolean =
-    input.length >= minLength && hasAllRequired(input) && startsWithPrefix(input)
+    input.length >= minLength && hasAllRequired(input) &&
+      startsWithPrefix(input) && startsWithFirstChar(input)
 
   /** Necessary conditions for `find` (anywhere). */
   def mayContainMatch(input: CharSequence): Boolean =
     input.length >= minLength && hasAllRequired(input)
+
+  /** java's `First` node: no match can start with a character outside this set. Only
+    * claimed when the pattern cannot match empty, since then position 0 is the first
+    * character by definition.
+    */
+  private def startsWithFirstChar(input: CharSequence): Boolean =
+    first.isEmpty || (input.length > 0 && first.contains(input.charAt(0).toInt))
 
   private def hasAllRequired(input: CharSequence): Boolean = {
     if (required.isEmpty) true
@@ -88,61 +98,95 @@ private[internal] final case class Prefilter(
 
 private[internal] object Prefilter {
 
-  val none: Prefilter = Prefilter(0, "", "", Set.empty)
+  val none: Prefilter = Prefilter(0, "", "", Set.empty, Set.empty)
 
   given ToExpr[Prefilter] with {
     def apply(pf: Prefilter)(using Quotes): Expr[Prefilter] = {
-      val reqExpr = Expr.ofList(pf.required.toList.sorted.map(Expr(_)))
-      '{ Prefilter(${Expr(pf.minLength)}, ${Expr(pf.prefix)}, ${Expr(pf.suffix)}, $reqExpr.toSet) }
+      val reqExpr   = Expr.ofList(pf.required.toList.sorted.map(Expr(_)))
+      val firstExpr = Expr.ofList(pf.first.toList.sorted.map(Expr(_)))
+      '{ Prefilter(${Expr(pf.minLength)}, ${Expr(pf.prefix)}, ${Expr(pf.suffix)},
+                   $reqExpr.toSet, $firstExpr.toSet) }
     }
   }
 
+  /** Above this many characters a first-set is not worth carrying: `.` and big classes
+    * would put 65 536 entries in the prefilter for no benefit. */
+  private val FirstSetLimit = 64
+
   def of(p: Pattern): Prefilter = {
-    val (minLen, pre, suf, req) = analyse(p)
-    if (minLen == 0 && pre.isEmpty && suf.isEmpty && req.isEmpty) none
-    else Prefilter(minLen, pre, suf, req)
+    val a        = analyse(p)
+    val minLen   = a.minLen
+    val pre      = a.prefix
+    val suf      = a.suffix
+    val req      = a.required
+    val firstSet = if (a.nullable) Set.empty[Int] else a.first.getOrElse(Set.empty)
+    if (minLen == 0 && pre.isEmpty && suf.isEmpty && req.isEmpty && firstSet.isEmpty) none
+    else Prefilter(minLen, pre, suf, req, firstSet)
   }
 
-  /** `(minLength, literal prefix, literal suffix, characters that must all occur)`. */
-  private def analyse(p: Pattern): (Int, String, String, Set[Int]) = p match {
+  /** `first` is `None` when unbounded (a dot, a big class): it then makes no claim.
+    * `Some(s)` means every match starts with a character in `s`.
+    */
+  private final case class Analysis(minLen: Int, prefix: String, suffix: String,
+                                    required: Set[Int], first: Option[Set[Int]],
+                                    nullable: Boolean)
+
+  private def analyse(p: Pattern): Analysis = p match {
     case Pattern.Lit(c) =>
       val s = new String(Array(c.toChar))
-      (1, s, s, Set(c))
-    case Pattern.Class(_) => (1, "", "", Set.empty)
-    case Pattern.Emp(_)   => (0, "", "", Set.empty)
-    case Pattern.Cat(ps)  => analyseCat(ps)
+      Analysis(1, s, s, Set(c), Some(Set(c)), nullable = false)
+    case Pattern.Class(d) =>
+      // a class is one character, but only a small one is worth carrying as a set
+      val chars = d.toIterator.flatMap(r => (r.start to r.end)).toSet
+      Analysis(1, "", "", Set.empty, if (chars.size > FirstSetLimit) None else Some(chars), nullable = false)
+    case Pattern.Emp(_)  => Analysis(0, "", "", Set.empty, Some(Set.empty), nullable = true)
+    case Pattern.Cat(ps) => analyseCat(ps)
     case Pattern.Alt(a, b) =>
-      val (la, _, _, ra) = analyse(a)
-      val (lb, _, _, rb) = analyse(b)
+      val x = analyse(a)
+      val y = analyse(b)
+      val firstSet = (x.first, y.first) match {
+        case (Some(p), Some(q)) => Some(p ++ q)
+        case _                  => None
+      }
       // only what both branches require is required of the input
-      (math.min(la, lb), "", "", ra intersect rb)
+      Analysis(math.min(x.minLen, y.minLen), "", "", x.required intersect y.required,
+        firstSet, nullable = x.nullable || y.nullable)
     case Pattern.Capture(_, x) => analyse(x)
-    case Pattern.Rep0(x, _)    =>
-      val _ = x
-      (0, "", "", Set.empty)
+    case Pattern.Rep0(x, _) =>
+      // can match empty, so the set it contributes is only a lower bound on the first
+      // character -- the surrounding Cat unions it with what follows, which is why a
+      // nullable element keeps `firstOpen` open rather than being merged here
+      Analysis(0, "", "", Set.empty, analyse(x).first, nullable = true)
   }
 
-  private def analyseCat(ps: List[Pattern]): (Int, String, String, Set[Int]) = {
-    val arr    = ps.toArray
-    var minLen = 0
-    var req    = Set.empty[Int]
-    val pre    = new StringBuilder
-    var preOpen = true
+  private def analyseCat(ps: List[Pattern]): Analysis = {
+    val arr = ps.toArray
+    var minLen        = 0
+    var req           = Set.empty[Int]
+    var first: Option[Set[Int]] = Some(Set.empty)
+    var firstOpen     = true
+    var nullableSoFar = true
+    val pre           = new StringBuilder
+    var preOpen       = true
 
     var i = 0
     while (i < arr.length) {
-      val (l, p, _, r) = analyse(arr(i))
-      minLen += l
-      req ++= r
-      if (preOpen) arr(i) match {
-        // zero-width assertions do not move the start position, so they do not break a
-        // literal prefix (`^abc` still starts with "abc")
-        case Pattern.Emp(_) => ()
-        case Pattern.Lit(_) => pre ++= p
-        // anything else either consumes a non-literal character, or may consume nothing
-        // at all -- in both cases a following literal is not necessarily at position 0
-        case _ => preOpen = false
+      val a = analyse(arr(i))
+      minLen += a.minLen
+      req ++= a.required
+      if (firstOpen) {
+        first = (first, a.first) match {
+          case (Some(x), Some(y)) => Some(x ++ y)
+          case _                  => None // unbounded somewhere in the leading run
+        }
+        if (!a.nullable) firstOpen = false
       }
+      if (preOpen) arr(i) match {
+        case Pattern.Emp(_) => ()
+        case Pattern.Lit(_) => pre ++= a.prefix
+        case _              => preOpen = false
+      }
+      nullableSoFar &&= a.nullable
       i += 1
     }
 
@@ -150,15 +194,14 @@ private[internal] object Prefilter {
     var sufOpen = true
     var j       = arr.length - 1
     while (j >= 0 && sufOpen) {
-      val (l, _, s, _) = analyse(arr(j))
       arr(j) match {
         case Pattern.Emp(_) => ()
-        case Pattern.Lit(_) => sufs.prepend(s)
+        case Pattern.Lit(_) => sufs.prepend(analyse(arr(j)).suffix)
         case _              => sufOpen = false
       }
-      val _ = l
       j -= 1
     }
-    (minLen, pre.toString, sufs.mkString, req)
+
+    Analysis(minLen, pre.toString, sufs.mkString, req, first, nullableSoFar)
   }
 }

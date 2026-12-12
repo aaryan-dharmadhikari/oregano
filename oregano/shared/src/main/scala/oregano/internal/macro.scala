@@ -59,6 +59,8 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
             // println(s"regex: $s counted nodes: $nodeCountWithCaps, numInst: ${prog.numInst}")
             '{
                 new oregano.Regex[List[String]] {
+                    // the necessary conditions, spliced in once and shared by every entry point
+                    private val pf = ${Expr(prog.prefilter)}
                     //val prog = $liftedProgExpr
                     //val re2Machine = RE2Machine(prog)
 
@@ -74,6 +76,8 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                     }
                     // TODO: tailrec
                     def findFirstIn(source: CharSequence): Option[String] = {
+                        // no start position can work if the input cannot hold the pattern
+                        if (!pf.mayContainMatch(source)) return None
                         val len = source.length
                         var pos = 0
                         // `<=`, not `<`: java's `find` also tries the position *after* the last
@@ -88,6 +92,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                     }
 
                     def split(toSplit: CharSequence): Array[String] = {
+                        if (!pf.mayContainMatch(toSplit)) return Array(toSplit.toString)
                         val result = scala.collection.mutable.ArrayBuffer.empty[String]
                         val len = toSplit.length
                         var pos = 0

@@ -482,7 +482,11 @@ per property compare against `java.util.regex`.
 patterns, independent of n.
 
 **Exclusions.** It buys nothing when the required characters *are* present — the
-exponential remains, and §4's linear-engine claim is unaffected. It is not a
+exponential remains, and §4's linear-engine claim is unaffected. `docs/pathology-report.md`
+measures exactly that boundary: `(a?){12}b` and `(a|a?){8}b` grow 247× and 448× per two
+characters *after* the filter passes, where `RE2Machine` stays linear on both — which is
+the case for a budgeted fallback to the linear engine, and is on the list in
+`docs/prefilters.md` rather than implemented. It is not a
 Boyer–Moore search and has no first-character bitmap. Full analysis and the next steps
 are in `docs/prefilters.md`.
 
