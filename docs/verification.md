@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **127 tests, 0 failed**. `NativePlatform` is built by CI on
+  After both fixes the JS suite runs **132 tests, 0 failed**. `NativePlatform` is built by CI on
 every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
 second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
 `(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
@@ -799,13 +799,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **329 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **336 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **127 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **132 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -938,7 +938,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 329 / JS 127 are green.
+JVM 336 / JS 132 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1010,13 +1010,13 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 323 tests on the JVM, 127 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 336 tests on the JVM, 132 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
 1. ~~**Lazy quantifiers.**~~ Done (§9.10): `Regex.Lazy`, `Pattern.Rep0.lazyQ`, `LOOP_LAZY`, and
-   `LazyParity`'s 1260 runtime + 189 staged comparisons. `docs/lazy-quantifiers.md` keeps the
-   design record.
+   `LazyParity`'s 1260 runtime + 189 staged comparisons, plus `LazyModelCases`' 20,399 model-suggested
+   cases. `docs/lazy-quantifiers.md` keeps the design record.
 2. **`matchesWithCaps` when the linear engine cannot report spans.** §4b's budgeted fallback covers
    matching, not this one call; the measurement is in `CapsBudgetProbe` and the wording in §4b is
    still the honest "unbounded in exactly one case".
@@ -1043,3 +1043,38 @@ Four things made it less mechanical than it looks:
   `"aaab"` exactly as `a*b` does, because laziness does not move the start position. `LazyParity`
   therefore compares find extents and capture spans, not just `matches`, over every input of
   length 0-5 for twenty patterns, on both engines and on three staged patterns.
+
+### 9.11 A large counted repetition could not be lowered, and the fallback hung
+
+`a{0,2000}b` is expanded by `PatternBuilder` into 6000 instructions: a chain of ALTs and NOPs.
+`RE2Machine.add` wrote its epsilon closure recursively, and that chain overflowed the JVM stack.
+`re2FindCaps` caught the `Throwable` and returned "could not lower", so `Regex.runtimeEngine` fell
+back to `CPSMatcher`, which starts a fresh matcher at each position. On `"a"*256 + "b"` the call did
+not finish in 90 s. The same failure exists for the **greedy** `a{0,2000}b`; it is not a lazy bug.
+
+`add` is now iterative above 512 instructions (`IterativeAddTests` proves those programs take that
+branch by checking `prog.numInst > 512`). The recursive form is retained below the threshold,
+where it measured slightly faster, with the same traversal order, queue order and capture
+save/restore; `IterativeAddParity` compares 304 large-pattern cases against java, including the
+capture that wraps the whole repetition, and `RepLoweringProbe` confirms both `a{0,2000}b` and
+`a{0,2000}?b` now lower and return the right extent.
+
+The remaining cost is explicit rather than hidden: `a{0,2000}?b` takes 20-170 ms in the Pike VM on
+inputs of 256-4096 a's, because 6000 states per position are visited. The `X.regex` column in
+`LazyPerfProbe` is the JDK fallback for a pattern the macro refuses to stage, not an Oregano fast
+path.
+
+### 9.12 What the model-suggested lazy corpus found
+
+Kimi, Ergo and Hy4 were each asked for patterns most likely to expose a lazy implementation bug;
+their union was 58 patterns, of which Oregano can parse 56 (the two empty-alternative forms are a
+pre-existing parser limitation). `LazyModelCases` runs each on every input to length 5 over
+`{a,b,c}`, plus the exact cases the models proposed: **20,399 comparisons with no disagreement** on
+verdict, `find` extent and every capture span the oracle can be trusted with.
+
+One case needed the oracle rule rather than an engine change: `(a*?){2}b` on `"ab"` gives group 1
+as `(0,1)` in Oregano, PCRE, Perl, Ruby, Python and JavaScript, but java gives `(1,1)`. It is the
+same repeated-capture case as §9.7, except the counted repetition is expanded into copies, so the
+nested-in-`Rep0` check cannot see it. `LazyModelCases` therefore compares group 0 only for any
+pattern containing `{`, and keeps the finding here rather than "fixing" the engine toward an
+outlier.

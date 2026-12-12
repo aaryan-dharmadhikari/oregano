@@ -107,6 +107,11 @@ class LazyParity extends AnyFlatSpec with Matchers {
         n += 1
       }
     check("a{0,3}?b", (in: String) => "a{0,3}?b".regex.findFirstIn(in), (in: String) => "a{0,3}?b".regex.matches(in))
+    // A bare counted lazy repetition is where greedy and lazy *extents* differ: `a{0,3}?` finds the
+    // empty string where `a{0,3}` finds "aaa". Trailing-literal cases cannot see that, because the
+    // literal forces the same extent either way.
+    check("a{0,3}?", (in: String) => "a{0,3}?".regex.findFirstIn(in), (in: String) => "a{0,3}?".regex.matches(in))
+    check("a{2,3}?", (in: String) => "a{2,3}?".regex.findFirstIn(in), (in: String) => "a{2,3}?".regex.matches(in))
     check("a??b", (in: String) => "a??b".regex.findFirstIn(in), (in: String) => "a??b".regex.matches(in))
     check("(?:a|b)??c", (in: String) => "(?:a|b)??c".regex.findFirstIn(in), (in: String) => "(?:a|b)??c".regex.matches(in))
     info(s"$n staged lazy cases agreed with java")

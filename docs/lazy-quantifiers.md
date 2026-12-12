@@ -3,8 +3,11 @@
 **Implemented.** `a*?`, `a+?`, `a??`, `a{2,3}?` parse and behave as java does, verified by
 `LazyParity`: 1260 runtime cases (every input of length 0-5 over `{a,b}` for twenty patterns,
 comparing verdicts, find extents and capture spans against `java.util.regex`, on both Oregano
-engines) and 189 staged cases. This note is kept as the record of what the change touches and what
-the first three drafts of it got wrong; the sections below were the plan, and are now the design.
+engines) and 189 staged cases. `LazyModelCases` adds 20,399 cases from patterns proposed by Kimi,
+Ergo and Hy4, run over all inputs to length 5 over `{a,b,c}`; the one extra capture divergence it
+found is java's, not Oregano's, and is recorded in §9.12 of `verification.md`. This note is kept as
+the record of what the change touches and what the first three drafts of it got wrong; the sections
+below were the plan, and are now the design.
 
 ## What actually landed
 
@@ -28,6 +31,16 @@ the first three drafts of it got wrong; the sections below were the plan, and ar
 - `Prog.hasLazyLoop` + `isLinearlySearchable` refusing it: Backoffs' Theorem 1 is a greedy
   argument. A lazy *finite* alternation is not a loop and stays on the fast path, which the first
   version of the predicate test got wrong by rejecting `a{0,3}?b` too.
+- **A large counted repetition is a runtime-engine stress test.** `a{0,2000}?b` expands to a
+  6000-instruction ALT/NOP chain, which overflowed the recursive `RE2Machine.add` closure. The
+  exception was swallowed by `re2FindCaps`, so `runtimeEngine` silently restarted in the CPS
+  matcher at every start position and did not finish a 256-character input in 90 s. `add` is now
+  iterative above 512 instructions (recursive below, where it is a little faster), and the same
+  call lowers and returns the correct match. `LazyPerfProbe` measures the remaining cost: a
+  pattern that large does 20-170 ms of Pike work per search. The `X.regex` number in that table is
+  not Oregano -- the macro refuses to stage this pattern and falls back to the JDK matcher -- so it
+  is a useful comparison but not evidence of a fast path. `IterativeAddTests` /
+  `IterativeAddParity` pin the behaviour (304 java cases).
 
 ## What laziness is
 
