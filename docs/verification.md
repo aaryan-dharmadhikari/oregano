@@ -511,6 +511,10 @@ covered by the generated property test. `StagedApiTests` compares all four to
   on `"a"` gave `List("a")` where java and Scala both give `List("a", null)`. A shorter
   list is a different answer, not a formatting choice.
 
+`StagedApiProperties` then does the same over random inputs: six patterns, strings up to
+length 6 over `{a,b,c,-}`, all four entry points -- 2 400 comparisons, all agreeing. The
+fixed table found the defects; the random sweep is what says the fixes generalise.
+
 **The runtime engine's search methods.** `Regex.runtimeEngine` is what a non-stageable
 program becomes, so its `findPrefixOf`/`findFirstIn`/`split`/`unapplySeq` are checked
 against `java.util.regex` directly (`RuntimeEngineTests`, 7 patterns × 14 inputs). That
@@ -732,7 +736,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 309 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 311 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
