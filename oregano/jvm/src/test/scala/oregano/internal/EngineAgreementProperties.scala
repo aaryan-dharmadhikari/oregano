@@ -438,7 +438,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
               } else if (javaIsSane) {
                 (os, oe) shouldBe (js, je)
               } else {
-                if (os != -1) os should be <= oe
+                if (os != -1) { os should be <= oe; () }
               }
               i += 1
             }
