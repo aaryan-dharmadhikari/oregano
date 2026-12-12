@@ -86,6 +86,9 @@ object FindPathologyBench {
     println("|---|---|---|---|")
 
     corpus.foreach { re =>
+      // per pattern, not per run: three runaway cases in one family must not blank the
+      // well-behaved controls that prove the harness works
+      abandoned.set(0)
       val r = try Some(compileFindFirst(re)) catch { case _: Throwable => None }
       val jp = scala.util.Try(java.util.regex.Pattern.compile(re)).toOption
 
@@ -95,7 +98,6 @@ object FindPathologyBench {
       ).foreach { case (family, mk) =>
         r.foreach { f =>
           val inputs = Sizes.map(mk)
-          inputs.foreach(in => f(in)) // warm up each size before timing
           val times = inputs.map(in => timeMs(CaseBudget)(f(in)))
           val vals  = times.flatten
           val g     = growth(vals)
