@@ -68,10 +68,13 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
             // whole instead lets the Pike VM do one unanchored pass (1.2 ms, and flat).
             val linearScan: Boolean = BacktrackingProgMatcher.isLinearlySearchable(prog)
             val linearScanE: Expr[Boolean] = Expr(linearScan)
-            val runtimeFindFirstE: Expr[CharSequence => Option[String]] =
-                '{ (in: CharSequence) => oregano.Regex.runtimeEngine(${Expr(s)}).findFirstIn(in) }
-            val runtimeSplitE: Expr[CharSequence => Array[String]] =
-                '{ (in: CharSequence) => oregano.Regex.runtimeEngine(${Expr(s)}).split(in) }
+            // One runtime engine per generated class, not one per call: building it compiles the
+            // pattern again (parse, program, prefilter) and cost ~20-25 ms per call on `(.*)*b`
+            // -- far more than the search it is delegating to, and the reason delegating looked
+            // slower than staging. Users hoist their regexes; the generated code does the same.
+            // The field is `rt` below, and the delegation sites call it directly (`rt.findFirstIn`)
+            // rather than splicing an expression, which would inline a fresh engine per call.
+            val rtE: Expr[oregano.Regex[List[String]]] = '{ oregano.Regex.runtimeEngine(${Expr(s)}) }
             // useful for debugging:
             // val backtrackCPSMatcherExpr = CPSMatcher.genMatcherPattern(p)
             // val backtrackingCPSMatcherWithCaps = CPSMatcher.genMatcherPatternWithCaps(p, groupCount)
@@ -98,6 +101,12 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                 new oregano.Regex[List[String]] {
                     // the necessary conditions, spliced in once and shared by every entry point
                     private val pf = ${Expr(prog.prefilter)}
+                    // the delegation target, built once (see rtE): constructing it per call
+                    // compiles the pattern again and dominates the search it is meant to save.
+                    // `@unused`: for a pattern that is linearly searchable the delegation branch
+                    // is dead code (`linearScan` is a literal), so the field has no reader there.
+                    @scala.annotation.unused
+                    private lazy val rt = $rtE
                     //val prog = $liftedProgExpr
                     //val re2Machine = RE2Machine(prog)
 
@@ -115,7 +124,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                     def findFirstIn(source: CharSequence): Option[String] = {
                         // no start position can work if the input cannot hold the pattern
                         if (!pf.mayContainMatch(source)) return None
-                        if (!$linearScanE) $runtimeFindFirstE(source)
+                        if (!$linearScanE) rt.findFirstIn(source)
                         else {
                         val len = source.length
                         var pos = 0
@@ -133,7 +142,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
 
                     def split(toSplit: CharSequence): Array[String] = {
                         if (!pf.mayContainMatch(toSplit)) return Array(toSplit.toString)
-                        if (!$linearScanE) $runtimeSplitE(toSplit)
+                        if (!$linearScanE) rt.split(toSplit)
                         else {
                         val result = scala.collection.mutable.ArrayBuffer.empty[String]
                         val len = toSplit.length

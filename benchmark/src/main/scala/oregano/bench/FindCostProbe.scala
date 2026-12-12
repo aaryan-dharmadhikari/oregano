@@ -56,7 +56,17 @@ object FindCostProbe {
           case _        => "(?:a+)+b".regex
         } } }
         val stagedWarm = stagedHoisted(in) // warm the lazy parts
+        locally {
+          val r  = re match { case "(.*)*b" => "(.*)*b".regex; case _ => "(?:a+)+b".regex }
+          def once(): Double = { val t0 = System.nanoTime(); val _ = r.findFirstIn(in); (System.nanoTime() - t0) / 1e6 }
+          println(f"REPEAT $re%-10s n=$n%4d first=${
+            once()}%7.3f second=${once()}%7.3f third=${once()}%7.3f")
+        }
         val stagedCall = timeN(3) { val _ = stagedHoisted(in) }
+        val parse = timeN(3) { val _ = Pattern.compile(re) }
+        val compile = timeN(3) { val p = Pattern.compile(re); val _ = ProgramCompiler.compileRegexp(p.pattern, p.groupCount) }
+        val fresh = timeN(3) { val _ = oregano.Regex.runtimeEngine(re).findFirstIn(in) }
+        println(f"construct $re%-10s n=$n%4d parse=$parse%7.3f parse+prog=$compile%7.3f freshRuntimeCall=$fresh%7.3f")
         println(f"$re%-10s n=$n%4d  stagedBuild=$stagedBuilt%7.3f  stagedHoisted=$stagedCall%7.3f  build=$build%7.3f  hoistedCall=$call%7.3f  machine=$machine%7.3f  searchOnly=$search%7.3f  re2FindCaps=$caps%7.3f")
       }
     }

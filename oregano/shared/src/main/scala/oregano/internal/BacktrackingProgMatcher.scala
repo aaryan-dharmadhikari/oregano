@@ -117,7 +117,14 @@ private object BacktrackingProgMatcher {
                             prog.getInst(p).op match
                                 case InstOp.LOOP => false
                                 case InstOp.ALT  => isSingleRuneAlt(prog, p)
-                                case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL
+                                // `.` inside a loop body can consume the whole rest of the input in
+                                // one iteration, and the staged *search* repeats that at every
+                                // start position: `(.*)*b` cost 28 ms staged against 0.10 ms
+                                // through the runtime engine on the same input
+                                // (docs/find-pathology.md). Matches are unaffected -- only the
+                                // engine that runs changes.
+                                case InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL => false
+                                case InstOp.RUNE | InstOp.RUNE1
                                    | InstOp.CAPTURE | InstOp.NOP | InstOp.EMPTY_WIDTH => body(prog.getInst(p).out)
                                 case InstOp.MATCH | InstOp.FAIL => true
                                 case _ => false
