@@ -310,6 +310,9 @@ private[oregano] object CPSMatcher {
       * exhausted, unless the pattern has a zero-width assertion that engine cannot lower.
       */
     private def budgeted(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
+        // the necessary condition first: without it, a rejected input still costs the full
+        // step budget before the linear engine confirms what the filter already knew
+        if (!Prefilter.of(pattern).mayContainMatch(input)) return false
         try makeMatcher(pattern, numGroups, budgetFor(pattern, input.length))(input, 0, anchorEnd).isDefined
         catch {
             case _: BudgetExceeded =>

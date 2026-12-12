@@ -78,4 +78,13 @@ class PrefilterTests extends AnyFlatSpec {
       }
     }
   }
+
+  it should "find the required character inside a counted repetition" in {
+    // the pathology bench flagged (a{1,10}){1,10}b on "a"*n: the input has no 'b', so a
+    // working filter rejects in microseconds and the engine never runs
+    val p = pf("(a{1,10}){1,10}b")
+    assert(p.required.contains('b'.toInt), s"required was ${p.required}")
+    assert(!p.mayContainMatch("a" * 32), "should reject an input with no 'b'")
+    assert(p.mayContainMatch("a" * 32 + "b"))
+  }
 }
