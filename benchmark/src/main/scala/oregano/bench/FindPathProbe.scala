@@ -10,7 +10,7 @@ import oregano.regex
   */
 object FindPathProbe {
   def main(args: Array[String]): Unit = {
-    val re    = "(?:a+)+b"
+    val re    = if (args.nonEmpty) args(0) else "(?:a+)+b"
     val sizes = List(64, 256, 1024)
 
     sizes.foreach { n =>
@@ -22,7 +22,10 @@ object FindPathProbe {
         while (i < 3) { val t0 = System.nanoTime(); f; b = math.min(b, (System.nanoTime() - t0) / 1e6); i += 1 }
         b
       }
-      val staged = best { val _ = "(?:a+)+b".regex.findFirstIn(in) }
+      val staged = best { val _ = re match {
+        case "(.*)*b" => "(.*)*b".regex.findFirstIn(in)
+        case _        => "(?:a+)+b".regex.findFirstIn(in)
+      } }
       val runtime = best { val _ = oregano.Regex.runtimeEngine(re).findFirstIn(in) }
       val jp = java.util.regex.Pattern.compile(re)
       val jvm = best { val _ = jp.matcher(in).find() }

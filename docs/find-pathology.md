@@ -63,17 +63,27 @@ fast once the match cannot happen (`(a?){12}b` 0.002 ms).
 
 Two things are still worth naming:
 
-- **`(.*)*b` with the literal present costs 20–26 ms where java costs 1.2 ms.** Flat in n, so
-  it is a constant, not a growth: `.*` inside a loop, searched unanchored, spawns one thread
-  per start position that scans to the end of the input, O(n²) visits. java avoids it with a
-  `Start`/`First` optimisation that turns `.*x` into a scan for `x`; the prefilter cannot help
-  because the literal is present.
-- **`(a|a?){8}b` on the absent family is 12.2 ms at n=256 against java's 8.9** — and it is
-  labelled `!! steep`, but both sides grow: this is the counted-repetition-over-nullable-body
-  family that the prefilter cannot reject (a `{8}` repetition of a nullable body contributes no
-  required characters beyond `b`, which the input does not contain... but the filter is a
-  necessary condition on *characters*, and this pattern's required set is empty once the body
-  is nullable, so the filter abstains).
+- **`(.*)*b` with the literal present costs 21–28 ms on the staged path** where the runtime
+  engine costs 0.10–0.18 ms on the same input — a 200x difference between two Oregano paths,
+  not against java. `FindCostProbe` isolates it: hoisted instance, warmed, best of 3.
 
-The first is a candidate optimisation with a known shape (java's). The second is the price of a
-correct necessary condition that has nothing to say.
+  ```
+  (.*)*b    n=256   staged 27.99 ms   runtimeEngine 0.10 ms   java 1.19 ms
+  (?:a+)+b  n=256   staged  1.10 ms   runtimeEngine 0.12 ms   java 0.87 ms
+  ```
+
+  The cause is not what an earlier version of this file said ("O(n^2) visits in the Pike VM"):
+  `FindVisitsProbe` measured 1 549 visits at n=256, i.e. 6n — linear. The cost is in the
+  *staged* matcher, which walks every start position and lets `.*` consume to the end of the
+  input at each one, so the generated code is O(n^2) even though the machine it would delegate
+  to is not. `(.*)*b` is being staged at all because `isLinearlySearchable` accepts a loop whose
+  body is `.*`; the runtime engine's unanchored pass is 200x faster on exactly that shape.
+
+- **`(a|a?){8}b` on the absent family**: 12.2 ms at n=256 against java's 8.9, and both sides
+  grow. The pattern's required-character set is empty once the body is nullable, so the filter
+  has nothing to say and the engine does the work. That is the price of a correct necessary
+  condition, not a defect.
+
+The first is the next change to make: `isLinearlySearchable` should not accept a loop whose body
+can consume an unbounded amount per iteration, because the staged search then repeats that work
+at every start position.
