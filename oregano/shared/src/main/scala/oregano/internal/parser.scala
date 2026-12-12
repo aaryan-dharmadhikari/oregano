@@ -66,7 +66,14 @@ private object parsers {
             'e' as 0x0001b,
             '.' as '.'.toInt,
         ) // probably a nicer way of escaping dot
-        atomic('\\' ~> (single | numeric | control | '\\'.map(_.toInt)))
+        // java's rule: a backslash before a non-alphanumeric is that literal character, so
+        // `\*` is `*`, `\]` is `]` (including inside a class), and `\-` is `-`. Before this
+        // case existed only `\` and `\.` could escape a metacharacter, so `"\*".regex` and
+        // `"[\]]".regex` failed to parse while java accepts both. Alphanumerics are excluded
+        // on purpose: `\d`/`\w`/`\s`/`\b` are defined escapes and unknown ones (`\q`) are
+        // an error in java, so they must not silently become literals.
+        val punctuation = satisfy(c => !c.isLetterOrDigit).map(_.toInt)
+        atomic('\\' ~> (single | numeric | control | punctuation))
     }
     /** The body of a `\Q...\E` quote: everything up to the two-character sequence `\E`, or the
       * end of the input if it is unterminated. Nothing inside is escaped -- java scans for a

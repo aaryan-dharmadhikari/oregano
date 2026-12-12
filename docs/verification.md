@@ -529,11 +529,19 @@ sets", and class membership is where the `Diet[Int]` range arithmetic lives.
 runtime engine: 8 704 comparisons, all agreeing with java. The FIXME is about `keyChars`
 metacharacter coverage rather than class membership, which is why no class disagrees.
 
-One real gap fell out of writing it: `"[\]]".regex` **does not compile**, where java reads it
-as a class containing `]`. It is absent from that test because a compile error cannot be
-asserted at runtime, so it is recorded here instead. `Regex.runtime("[\]]")` (java-backed)
-accepts it, so the defect is in the staged parser's handling of an escaped `]` inside a
-class.
+One real gap fell out of writing it: `"[\]]".regex` **did not compile**, where java reads it
+as a class containing `]`. `Regex.runtime("[\]]")` (java-backed) accepts it, so the defect was
+in the parser.
+
+Cause: `charEsc` accepted only `\\`, `\.` and the alphanumeric escapes, so a backslash could
+not escape a *metacharacter* at all -- `"\*".regex`, `"\]".regex`, `"\{".regex` and
+`"\$".regex` all failed to parse. The parser now follows java's rule: a backslash before a
+non-alphanumeric is that literal character. Alphanumerics stay excluded on purpose, because
+`\d`/`\w`/`\s`/`\b` are defined escapes and an unknown one (`\q`) is an error in java
+rather than a silent literal.
+
+`CharClassProperties` now includes `[\]]`, `\*`, `\]`, `\-`, `\$` and `\{`, so the fix is
+pinned rather than recalled.
 
 **Which match is reported.** The unanchored Pike VM is the most recently changed code and
 was the least covered -- `RuntimeEngineTests` compares it to java on seven patterns ×

@@ -19,10 +19,10 @@ import oregano.{Regex, regex}
   * path and on the runtime engine, against `java.util.regex`. 10 240 comparisons per pattern
   * per engine, and no example to get wrong.
   *
-  * `[\]]` (an escaped `]` inside a class) is deliberately absent: `"[\]]".regex` does not
-  * compile, so it cannot be in a test that calls the staged path. java accepts it. Recorded
-  * in docs/verification.md rather than pinned here, because a compile error cannot be
-  * asserted at runtime.
+  * `[\]]` was absent for two iterations because `"[\]]".regex` did not compile -- the
+  * parser's `charEsc` accepted only `\\`, `\.` and the alphanumeric escapes, so a backslash
+  * could not escape a metacharacter at all. It is in the list now that the parser follows
+  * java's rule (a backslash before a non-alphanumeric is that literal).
   */
 class CharClassProperties extends AnyFlatSpec {
 
@@ -33,6 +33,7 @@ class CharClassProperties extends AnyFlatSpec {
     "[abc]",
     "[^abc]",
     "[.]",
+    "[\\]]",
     "[\\d]",
     "\\d",
     "\\D",
@@ -43,7 +44,12 @@ class CharClassProperties extends AnyFlatSpec {
     "[\\w-]",
     "[a-z0-9_]",
     "[\\t-\\r]",
-    "[^\\n]"
+    "[^\\n]",
+    "\\*",
+    "\\]",
+    "\\-",
+    "\\$",
+    "\\{"
   )
 
   private def staged(re: String): Regex[?] = re match {
@@ -53,6 +59,7 @@ class CharClassProperties extends AnyFlatSpec {
     case "[abc]"      => "[abc]".regex
     case "[^abc]"     => "[^abc]".regex
     case "[.]"        => "[.]".regex
+    case "[\\]]"      => "[\\]]".regex
     case "[\\d]"      => "[\\d]".regex
     case "\\d"        => "\\d".regex
     case "\\D"        => "\\D".regex
@@ -63,7 +70,12 @@ class CharClassProperties extends AnyFlatSpec {
     case "[\\w-]"     => "[\\w-]".regex
     case "[a-z0-9_]"  => "[a-z0-9_]".regex
     case "[\\t-\\r]"  => "[\\t-\\r]".regex
-    case _            => "[^\\n]".regex
+    case "[^\\n]"     => "[^\\n]".regex
+    case "\\*"         => "\\*".regex
+    case "\\]"         => "\\]".regex
+    case "\\-"         => "\\-".regex
+    case "\\$"         => "\\$".regex
+    case _            => "\\{".regex
   }
 
   it should "agree with java on every character in the Latin-1 block" in {
