@@ -109,7 +109,7 @@ object Regex {
             if (!any) Array(toSplit.toString)
             else {
                 result += toSplit.subSequence(last, len).toString
-                while (result.nonEmpty && result.last.isEmpty) result.remove(result.length - 1)
+                while (result.nonEmpty && result.last.isEmpty) { result.remove(result.length - 1); () }
                 result.toArray
             }
         }

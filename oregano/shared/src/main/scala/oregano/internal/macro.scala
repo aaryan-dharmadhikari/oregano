@@ -160,7 +160,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                             result += toSplit.subSequence(lastEnd, len).toString
                             // and java drops trailing empty pieces (limit 0), which can
                             // leave the array empty
-                            while (result.nonEmpty && result.last.isEmpty) result.remove(result.length - 1)
+                            while (result.nonEmpty && result.last.isEmpty) { result.remove(result.length - 1); () }
                             result.toArray
                         }
                     }
