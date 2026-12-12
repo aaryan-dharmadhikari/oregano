@@ -200,6 +200,13 @@ private[oregano] object CPSMatcher {
     def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true)
     def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true).isDefined
 
+    /** `Matcher.lookingAt()`: anchored at the start, free at the end — the semantics
+      * behind `findPrefixOf`, exposed so it can be checked on generated programs
+      * rather than only through the compile-time macro.
+      */
+    def findPrefix(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
+        makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false).isDefined
+
     /** `Matcher.find()`: the leftmost match anywhere, i.e. try every start position in turn. */
     def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = {
         val len = input.length

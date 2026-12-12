@@ -255,6 +255,26 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     succeed
   }
 
+  it should "agree with java's lookingAt on CPSMatcher.findPrefix (generated)" in {
+    // `findPrefixOf` is only reachable through the compile-time macro, so the property
+    // above covers it on hand-written cases. This is the same semantics (anchored at
+    // the start, free at the end) checked on generated programs and inputs, which is
+    // where a lowering bug in an optional group or a counted repetition would show.
+    import java.util.regex.{Pattern as JPattern}
+    forAll(InvariantGenerators.genRegex, InvariantGenerators.genInput) { (re, in) =>
+      val pr = InvariantGenerators.compileProg(re)
+      val jp = Try(JPattern.compile(re))
+      if (pr.isDefined && jp.isSuccess) {
+        val (parsed, _) = pr.get
+        val expect = Try { jp.get.matcher(in).lookingAt() }.getOrElse(false)
+        withClue(s"regex='$re' input='$in' java(lookingAt)=$expect\n") {
+          CPSMatcher.findPrefix(parsed.pattern, parsed.groupCount, in) shouldBe expect
+        }
+      } else succeed
+    }
+    succeed
+  }
+
   it should "agree with java on the whole Theorem 1 corpus, not just with its sibling" in {
     // Invariant 5 compares two Oregano engines (staged Prog vs staged CPS). Two engines
     // can agree on the same wrong answer — a shared lowering bug, a shared anchoring

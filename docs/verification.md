@@ -30,9 +30,10 @@ independent" is a property of the source, not a measured result for Native. The 
 - **Full match only.** "Matches" always means *anchored at both ends*, i.e.
   `java.util.regex.Matcher.matches`, `CPSMatcher.matches`, `BacktrackVM.matches`
   and `RE2Machine.matches` with `anchorEnd = true`. Prefix/`find` semantics are
-  covered in two places: §1 check 5 runs `CPSMatcher.find` against java's
-  `lookingAt` over the generated domain, and §1 check 4 runs `findPrefixOf` /
-  `findFirstIn` through the public macro API on a fixed corpus.
+  covered in three places: check 5 runs `CPSMatcher.find` against java's `find`,
+  check 5b runs `CPSMatcher.findPrefix` against java's `lookingAt`, both over the
+  generated domain, and check 4 runs `findPrefixOf` / `findFirstIn` through the
+  public macro API on a fixed corpus.
 - **Slot layout.** A capture array is `[start_0, end_0, start_1, end_1, …]` with
   `-1` for a group that did not participate, exactly as in
   `docs/capture-semantics.md`.
@@ -103,8 +104,12 @@ green:
    found §1.2.
 5. **Green.** Search semantics: `CPSMatcher.find` versus java's `Matcher.find` over the
    same 1,000 generated cases. This is *not* `findPrefixOf` — `CPSMatcher.find` tries
-   every start position, so java's `find` is its oracle; `findPrefixOf` is checked
-   separately through the macro path in check 4, where `lookingAt` is the oracle.
+   every start position, so java's `find` is its oracle.
+5b. **Green.** Prefix semantics: `CPSMatcher.findPrefix` versus java's `lookingAt`
+   over the same 1,000 generated cases. This exists because `findPrefixOf` is only
+   reachable through the compile-time macro, so check 4 can only cover it on
+   hand-written cases; `findPrefix` is the same call (`makeMatcher(input, 0,
+   anchorEnd = false)`) exposed so the property can be generated.
 6. **Green.** `split` on 14 fixed cases, including separators that can match the
    empty string and empty fields at both ends.
 7. **Green.** `unapplySeq` versus `Matcher.group(i)`.
@@ -492,8 +497,8 @@ correctness claim; "Backoffs is faster than CPS" is a separate, benchmarked one.
 ## 6. Results
 
 Run on one core (`taskset -c 0`), JDK 21, `-Xmx1200m`; the five suites together
-take ~5–7 s of test time (twenty-three tests in the five suites, 0 failures, 0 pending
-as of `bf2163b`). Nothing is `pendingUntilFixed` any more: the three engine defects this
+take ~5–7 s of test time (twenty-four tests in the five suites, 0 failures, 0 pending
+as of `1d296b9`). Nothing is `pendingUntilFixed` any more: the three engine defects this
 unit found — §1.1, §1.2, §1.3 — were fixed rather than pinned, which is the only way
 this document lets a `VIOLATED` row become a `pass`.
 
@@ -508,6 +513,7 @@ this document lets a `VIOLATED` row become a `pass`.
 | 1g | `split` on the empty input | `EngineAgreementProperties` | 2 cases | **pass** (§1.2) |
 | 1h | `unapplySeq` = java groups, nulls included | `EngineAgreementProperties` | 5 fixed cases | **pass** |
 | 1i | search (`CPSMatcher.find`) = java `find` | `EngineAgreementProperties` | 1,000 | **pass** |
+| 1j | prefix (`CPSMatcher.findPrefix`) = java `lookingAt` | `EngineAgreementProperties` | 1,000 | **pass** |
 | 2 | capture-span sanity, incl. laminarity | `CaptureSanityProperties` | 1,000 × 2 | **pass** |
 | 2b | capture-offset parity with java (no quantified group) | `EngineAgreementProperties` | 1,000 | **pass** |
 | 3 | determinism (fresh + reused artefacts) | `DeterminismProperties` | 200 × 2, 200×121, 200×121 | **pass** |
@@ -557,7 +563,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 281 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 282 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices
