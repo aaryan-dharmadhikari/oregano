@@ -184,3 +184,43 @@ backtracker agree on every program without a zero-width assertion, which is inva
    once before the loop instead of per position.
 4. **A real literal search** for the longest required literal (Boyer–Moore–Horspool),
    instead of a per-character membership scan.
+
+### `find`, not just `matches`
+
+`PathologyBench` measures `matches`. `find` is the harder case for a budget: it tries every
+start position, so a per-position budget of 20 000 steps can cost n × 20 000. `FindBudgetProbe`
+measures it on `X.regex` (staged where possible, `runtimeEngine` otherwise), best of 3, at
+n = 64…1024, against java:
+
+```
+                        absent literal          literal present
+(?:a+)+b    oregano   0.08 -> 0.11 ms         14.3 -> 29.5 ms
+            java      0.19 -> 14.4 ms         0.07 -> 25.9 ms
+(a*)*b      oregano   0.02 -> 0.007 ms         0.12 -> 0.08 ms
+            java      0.11 -> 26.9 ms         0.004 -> 0.003 ms
+(a|a?)+c    oregano   0.001 -> 0.004 ms        0.18 -> 0.13 ms
+            java      0.08 -> 0.33 ms         0.005 ms flat
+```
+
+Two readings, and the difference between them is the point of the whole exercise:
+
+- **absent literal**: the prefilter decides alone, so the cost is one linear scan. At n=1024
+  that is 0.11 ms against java's 14.4 ms on `(?:a+)+b` -- 130x, because java restarts its
+  search at every position and Oregano does not have to. This is *the filter working*, not
+  the engine being fast.
+- **literal present**: the filter passes and the engine must search. `(?:a+)+b` then costs
+  14 ms at n=64 and 29 ms at n=1024 -- bounded, but bounded by n x 20 000 steps rather than
+  by anything clever, and java is the same shape of slow. `(a*)*b` and `(a|a?)+c` are flat
+  in n, so the blow-up is specific to the nested-`+` shape.
+
+So the honest summary is: `find` is linear when the filter can decide, and linear-with-a-
+large-constant when it cannot, with one pattern family where the per-position budget adds up.
+
+**The next optimisation, measured but not done.** `BacktrackVM.find` falls back to
+`linearFrom(start)`, which runs the *anchored* `RE2Machine` once per remaining start
+position -- O(n^2 m) by construction. `RE2Machine` is a Pike VM, so an unanchored search is
+one pass: seed a start thread at every position instead of only position 0. That would make
+the fallback genuinely linear and remove the only quadratic path left in the search. It is a
+change inside the Pike VM's step loop, which is where the capture threading lives, so it
+wants its own iteration with the capture differential tests behind it rather than being
+bolted on.
