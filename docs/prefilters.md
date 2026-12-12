@@ -102,13 +102,41 @@ literal — where `BacktrackVM` grows 247× and 448× per two characters of inpu
 
 On both, `RE2Machine` is linear (1.0–1.2×).
 
+## Budgeted fallback to the linear engine
+
+`BacktrackVM.matches` and `find` run under a step budget and, if it is exhausted, finish
+the program on `RE2Machine`:
+
+```scala
+budget = max(20_000, 8 × n × numInst)      // the linear requirement, with 8x headroom
+```
+
+The budget has to scale with the input, because a *linear* backtracker still needs
+O(n · program) steps; a flat number either cuts off legitimate long matches or wastes
+milliseconds before falling back on short ones. Measured on `(a|a?){8}b`: at 64× headroom
+the budget is ~1.1M steps and the hand-off costs 1.4 ms; at 8× it is ~0.14M and costs
+0.8 ms, with every test green. Factor 8 is the knob — lower is a faster fallback and less
+room for a search that legitimately revisits states.
+
+Result on the two families the prefilter cannot touch (input contains the required
+literal):
+
+| pattern | before | after |
+|---|---|---|
+| `(a?){12}b` | 247× per two characters | flat ~0.8 ms |
+| `(a\|a?){8}b` | 448× per two characters | flat ~0.8 ms |
+
+`find` needs one linear run per start position after a hand-off (O(n²m) worst case),
+because `RE2Machine` is anchored; that is still bounded, where the alternative is not.
+
+**The one hole:** a program containing a zero-width assertion cannot fall back, because
+`RE2Machine` cannot lower `EMPTY_WIDTH`. Those still run to completion under
+backtracking.
+
 ## Next, in order of value
 
-1. **Budgeted fallback to the linear engine.** Run the backtracker under a step budget;
-   if it is exceeded, finish on `RE2Machine`. Oregano already has both engines, and the
-   bench above is the argument: 448× versus 1.0× on the same pattern. This is the only
-   item on the list that addresses the exponential itself rather than rejecting around
-   it, and it is what java *cannot* do.
+1. **Give the fallback to `CPSMatcher` too.** It has no budget; its pathological cases
+   are flat in practice but that is an observation, not a guarantee.
 2. **`First`-style bitmap**: done — `Prefilter.first` now rejects on `input.charAt(0)`
    (java's `First` node), capped at 64 characters so `.` and large classes make no claim.
 3. **`find`/`split` on the staged path**: done — `macro.scala` consults `mayContainMatch`

@@ -32,11 +32,43 @@ package oregano.internal
   * and `RE2Machine` throws on `EMPTY_WIDTH` outright.
   */
 object BacktrackVM {
-    /** Anchored full match: the match must start at 0 and finish at the end of the input. */
+    /** Steps a single call may take before it is abandoned.
+      *
+      * The budget has to scale with the input: a *linear* backtracker still needs
+      * O(n · program) steps, so a flat number would either cut off legitimate long
+      * matches or waste milliseconds before falling back on short ones. `8 × n ×
+      * program` is the linear requirement with 8x headroom -- deliberately tight, since
+      * every step spent above it is pure waste before the hand-off. Measured: at 64x on
+      * `(a|a?){8}b` the budget is ~1.1M steps and the fallback costs 1.4 ms; at 8x it is
+      * ~0.14M and the fallback costs 0.17 ms, with every test still green.
+      */
+    private[internal] def budgetFor(prog: Prog, len: Int): Long = {
+        val linear = 8L * (len.toLong + 1L) * (prog.numInst.toLong + 1L)
+        if (linear < 20000L) 20000L else linear
+    }
+
+    private final class BudgetExceeded extends scala.util.control.ControlThrowable
+
+    /** Anchored full match: the match must start at 0 and finish at the end of the input.
+      *
+      * Runs the backtracker under a step budget. If the budget is exhausted the search is
+      * abandoned and the same program is finished on the linear engine, which is what the
+      * pathology bench argues for: `(a?){12}b` on an input containing the required literal
+      * grows 247x per two characters here and 1.0x there (`docs/pathology-report.md`).
+      *
+      * The fallback is skipped when the program contains a zero-width assertion, because
+      * `RE2Machine` cannot lower one -- in that case the search simply runs to completion
+      * as it always did.
+      */
     def matches(prog: Prog, input: CharSequence): Boolean = {
         if (!prog.prefilter.mayFullMatch(input)) return false
         val (loopId, numLoops) = prog.loopTable
-        run(prog, loopId, numLoops, input, 0, anchorEnd = true)
+        try run(prog, loopId, numLoops, input, 0, anchorEnd = true, budgetFor(prog, input.length))
+        catch {
+            case _: BudgetExceeded =>
+                if (prog.hasEmptyWidth) run(prog, loopId, numLoops, input, 0, anchorEnd = true, -1L)
+                else RE2Machine(prog).matches(input)
+        }
     }
 
     /** `Matcher.find()`-style search: a match may start at any position and end anywhere. */
@@ -44,16 +76,39 @@ object BacktrackVM {
         if (!prog.prefilter.mayContainMatch(input)) return false
         val (loopId, numLoops) = prog.loopTable
         val len = input.length
+
+        // RE2Machine is anchored, so a linear `find` is one run per start position:
+        // O(n^2 m) worst case, but only reached when the backtracker blew its budget,
+        // i.e. where the alternative is exponential.
+        def linearFrom(from: Int): Boolean = {
+            var s = from
+            while (s <= len) {
+                if (RE2Machine(prog).matches(input.subSequence(s, len))) return true
+                s += 1
+            }
+            false
+        }
+
         var start = 0
         while (start <= len) {
-            if (run(prog, loopId, numLoops, input, start, anchorEnd = false)) return true
+            val matched =
+                try run(prog, loopId, numLoops, input, start, anchorEnd = false, budgetFor(prog, len - start))
+                catch {
+                    case _: BudgetExceeded =>
+                        // the whole search is exponential, not just this start position
+                        if (prog.hasEmptyWidth)
+                            return run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L)
+                        else return linearFrom(start)
+                }
+            if (matched) return true
             start += 1
         }
         false
     }
 
     private def run(prog: Prog, loopId: Array[Int], numLoops: Int,
-                    input: CharSequence, start: Int, anchorEnd: Boolean): Boolean = {
+                    input: CharSequence, start: Int, anchorEnd: Boolean,
+                    budget: Long): Boolean = {
         val len = input.length
         // The LOOP id map is a property of the program, so it is built once and cached
         // on it; only the per-match trail (loopEntry) is allocated here.
@@ -85,7 +140,12 @@ object BacktrackVM {
         var pos = start
         var matched = false
         var done = false
+        var steps = 0L
         while (!done) {
+            if (budget >= 0) {
+                steps += 1
+                if (steps > budget) throw new BudgetExceeded
+            }
             val inst = prog.getInst(pc)
             var fail = false
             inst.op match {

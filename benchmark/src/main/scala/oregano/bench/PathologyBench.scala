@@ -65,9 +65,17 @@ object PathologyBench {
   private def javaVerdict(jp: JPattern, in: String): Option[Double] =
     timeMs(1, JavaBudget) { jp.matcher(in).matches() }
 
+  /** Growth over the *last* two sizes where the timer is trustworthy: below ~0.05 ms a
+    * ratio is mostly jitter, and a first size that has not yet hit a fallback budget
+    * would otherwise produce a huge ratio from a constant-time tail.
+    */
   private def growth(xs: List[Double]): Double = {
-    if (xs.length < 2) 0.0
-    else (xs.sliding(2).map { case List(a, b) => if (a <= 0.0005) 1.0 else b / a }.max)
+    val trust = xs.filter(_ > 0.05)
+    if (trust.length < 2) 0.0
+    else {
+      val List(a, b) = trust.takeRight(2)
+      if (a <= 0.0) 1.0 else b / a
+    }
   }
 
   private def classify(f: Double, maxMs: Double): String =
@@ -104,7 +112,7 @@ object PathologyBench {
               }
 
               val (tCps, gCps, cCps) = sweep(in => CPSMatcher.matches(pat, groups, in))
-              val (tVm, gVm, cVm)    = sweep(in => BacktrackVM.matches(prog, in))
+              val (tVm, gVm, cVm)    = sweep(in => BacktrackVM.matches(prog, in)) // budgeted: falls back to RE2
               val (tRe2, gRe2, cRe2) = sweep(in => { val m = RE2Machine(prog); m.matches(in) })
               val tJava = jp.map(j => inputs.map(in => javaVerdict(j, in)))
 

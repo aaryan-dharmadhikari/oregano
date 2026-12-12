@@ -10,6 +10,16 @@ import scala.quoted.*
 final case class Prog(insts: IArray[Inst], start: Int, numCap: Int,
                       prefilter: Prefilter = Prefilter.none) {
     def getInst(pc: Int): Inst = insts(pc)
+
+    /** True when the program contains a zero-width assertion. `RE2Machine` cannot lower
+      * those, which is why the budgeted fallback has to check this before handing over.
+      */
+    private[internal] lazy val hasEmptyWidth: Boolean = {
+        var i   = 0
+        var hit = false
+        while (i < insts.length && !hit) { if (insts(i).op == InstOp.EMPTY_WIDTH) hit = true; i += 1 }
+        hit
+    }
     def numInst: Int = insts.length
 
     /** Dense id per LOOP instruction, plus the number of loops, computed once for the

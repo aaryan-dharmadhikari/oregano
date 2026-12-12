@@ -483,10 +483,12 @@ patterns, independent of n.
 
 **Exclusions.** It buys nothing when the required characters *are* present — the
 exponential remains, and §4's linear-engine claim is unaffected. `docs/pathology-report.md`
-measures exactly that boundary: `(a?){12}b` and `(a|a?){8}b` grow 247× and 448× per two
-characters *after* the filter passes, where `RE2Machine` stays linear on both — which is
-the case for a budgeted fallback to the linear engine, and is on the list in
-`docs/prefilters.md` rather than implemented. It is not a
+measures exactly that boundary: `(a?){12}b` and `(a|a?){8}b` grew 247× and 448× per two
+characters *after* the filter passes, where `RE2Machine` stays linear on both. That is
+now a budgeted fallback — `BacktrackVM` runs under an `8 × n × numInst` step budget and
+hands the program to the linear engine when it is exhausted — so both are flat at ~0.8 ms
+and no pattern in the bench corpus is superlinear. Programs with a zero-width assertion
+cannot fall back (`RE2Machine` cannot lower `EMPTY_WIDTH`) and remain unbounded. It is not a
 Boyer–Moore search and has no first-character bitmap. Full analysis and the next steps
 are in `docs/prefilters.md`.
 
