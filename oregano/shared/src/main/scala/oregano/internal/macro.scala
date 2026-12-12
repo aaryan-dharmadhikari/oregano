@@ -59,6 +59,19 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
             val backtrackingMatcherExpr: Expr[CharSequence => Boolean] = matchesE
 
             val backtrackingPrefixFinderExpr: Expr[(Int, CharSequence) => Int] = prefixE
+
+            // `findFirstIn` and `split` walk the input a start position at a time, calling
+            // the prefix finder at each one. For a program the staged backtracker cannot
+            // handle linearly, that call delegates to CPS's prefix matcher -- which restarts
+            // the search at every position, so the whole scan is n backtracking runs
+            // (measured: 49 ms on `(?:a+)+b` at n=1024). Delegating these two methods as a
+            // whole instead lets the Pike VM do one unanchored pass (1.2 ms, and flat).
+            val linearScan: Boolean = BacktrackingProgMatcher.isLinearlySearchable(prog)
+            val linearScanE: Expr[Boolean] = Expr(linearScan)
+            val runtimeFindFirstE: Expr[CharSequence => Option[String]] =
+                '{ (in: CharSequence) => oregano.Regex.runtimeEngine(${Expr(s)}).findFirstIn(in) }
+            val runtimeSplitE: Expr[CharSequence => Array[String]] =
+                '{ (in: CharSequence) => oregano.Regex.runtimeEngine(${Expr(s)}).split(in) }
             // useful for debugging:
             // val backtrackCPSMatcherExpr = CPSMatcher.genMatcherPattern(p)
             // val backtrackingCPSMatcherWithCaps = CPSMatcher.genMatcherPatternWithCaps(p, groupCount)
@@ -102,6 +115,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
                     def findFirstIn(source: CharSequence): Option[String] = {
                         // no start position can work if the input cannot hold the pattern
                         if (!pf.mayContainMatch(source)) return None
+                        if (!$linearScanE) return $runtimeFindFirstE(source)
                         val len = source.length
                         var pos = 0
                         // `<=`, not `<`: java's `find` also tries the position *after* the last
@@ -117,6 +131,7 @@ private [oregano] def compileMacro(s: String)(using Quotes): Expr[oregano.Regex[
 
                     def split(toSplit: CharSequence): Array[String] = {
                         if (!pf.mayContainMatch(toSplit)) return Array(toSplit.toString)
+                        if (!$linearScanE) return $runtimeSplitE(toSplit)
                         val result = scala.collection.mutable.ArrayBuffer.empty[String]
                         val len = toSplit.length
                         var pos = 0

@@ -100,7 +100,7 @@ private object BacktrackingProgMatcher {
       * every program without a zero-width assertion (that is invariant 1 of
       * `docs/verification.md`), so delegating is invisible except in the time it takes.
       */
-    private def isLinearlySearchable(prog: Prog): Boolean = {
+    private[internal] def isLinearlySearchable(prog: Prog): Boolean = {
         if (prog.hasEmptyWidth) true // RE2Machine cannot lower assertions, so do not delegate
         else {
             var pc    = 0

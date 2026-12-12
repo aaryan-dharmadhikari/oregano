@@ -242,6 +242,59 @@ class RE2Machine(val prog: Prog) extends Machine {
     private[internal] def matchesWithCaps(input: CharSequence): Option[Array[Int]] =
         if (matches(input)) Some(Array.copyOf(matchcap, ncap)) else None
 
+    /** Unanchored search: the leftmost match anywhere in the input, in one pass.
+      *
+      * The alternative -- running the anchored machine once per start position -- is what
+      * `BacktrackVM.find` used to do, and it is O(n^2 m) by construction (measured: 29 ms on
+      * `(?:a+)+b` at n=1024, docs/prefilters.md). A Pike VM does not need the loop: seed a
+      * start thread at every position, appended *after* the live threads so the existing
+      * higher-priority starts win, and stop seeding once a match has been seen -- that is
+      * exactly java's leftmost-first rule. Continuing to drain the queue afterwards is what
+      * lets a greedy higher-priority thread extend the match to its longest form.
+      */
+    private[internal] def find(input: CharSequence): Boolean = {
+        if (!prog.prefilter.mayContainMatch(input)) {
+            matchcap.indices.foreach(i => matchcap(i) = -1)
+            return false
+        }
+        val savedAnchor = anchorEnd
+        anchorEnd = false
+        try searchFrom(input)
+        finally anchorEnd = savedAnchor
+    }
+
+    private def searchFrom(input: CharSequence): Boolean = {
+        val len = input.length
+        var runq  = q0
+        var nextq = q1
+        var pos   = 0
+        var found = false
+        var done  = false
+        matchcap.indices.foreach(i => matchcap(i) = -1)
+
+        // exactly len+1 steps: one per character, then the EOF step. Seeding happens at the
+        // *start* of each step, so a zero-width match at the end of the input is still seen.
+        // The first version seeded after the step and looped `while (!runq.isEmpty)`, which
+        // never terminated at EOF: the fresh start thread kept the queue non-empty and the
+        // position stopped advancing.
+        while (!done) {
+            if (!found) {
+                val cap = new Array[Int](ncap)
+                var i = 0
+                while (i < ncap) { cap(i) = -1; i += 1 }
+                cap(0) = pos
+                val _ = add(prog.start, pos, cap, runq, null)
+            }
+            val rune = if pos < len then input.charAt(pos).toInt else -1
+            if (step(runq, nextq, pos, rune)) found = true
+            val tmp = runq; runq = nextq; nextq = tmp
+            if (pos >= len) done = true else pos += 1
+        }
+        val verdict = matchcap(1) != -1
+        if (!verdict) matchcap.indices.foreach(i => matchcap(i) = -1)
+        verdict
+    }
+
     private def runMatch(input: CharSequence): Boolean = {
         var runq = q0
         var nextq = q1

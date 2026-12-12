@@ -294,6 +294,28 @@ private[oregano] object CPSMatcher {
         if (!Prefilter.of(pattern).mayStartMatch(input)) None
         else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
 
+    /** One unanchored Pike VM pass from `from`, captures included.
+      *
+      * `None` means the program could not be lowered (a zero-width assertion), so the caller
+      * must use the CPS matcher; `Some(None)` means the machine ran and found nothing.
+      * Lives here rather than in `Regex` because `RE2Machine.find` is `private[internal]`.
+      */
+    private[oregano] def re2FindCaps(prog: Prog, input: CharSequence, from: Int): Option[Option[Array[Int]]] =
+        if (from > input.length) Some(None)
+        else
+            try {
+                val m   = RE2Machine(prog)
+                val sub = input.subSequence(from, input.length)
+                if (!m.find(sub)) Some(None)
+                else {
+                    val c = m.submatches
+                    var i = 0
+                    while (i < c.length) { if (c(i) >= 0) c(i) += from; i += 1 }
+                    Some(Some(c))
+                }
+            }
+            catch { case _: Throwable => None }
+
     /** `find` with captures: the leftmost match starting at or after `from`, ending anywhere. */
     def findCaps(pattern: Pattern, numGroups: Int, input: CharSequence, from: Int): Option[Array[Int]] = {
         val len = input.length

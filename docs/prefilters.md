@@ -213,14 +213,36 @@ Two readings, and the difference between them is the point of the whole exercise
   by anything clever, and java is the same shape of slow. `(a*)*b` and `(a|a?)+c` are flat
   in n, so the blow-up is specific to the nested-`+` shape.
 
-So the honest summary is: `find` is linear when the filter can decide, and linear-with-a-
-large-constant when it cannot, with one pattern family where the per-position budget adds up.
+So the honest summary is: `find` is linear when the filter can decide, and used to be
+n × budget when it could not.
 
-**The next optimisation, measured but not done.** `BacktrackVM.find` falls back to
-`linearFrom(start)`, which runs the *anchored* `RE2Machine` once per remaining start
-position -- O(n^2 m) by construction. `RE2Machine` is a Pike VM, so an unanchored search is
-one pass: seed a start thread at every position instead of only position 0. That would make
-the fallback genuinely linear and remove the only quadratic path left in the search. It is a
-change inside the Pike VM's step loop, which is where the capture threading lives, so it
-wants its own iteration with the capture differential tests behind it rather than being
-bolted on.
+### The quadratic fallback is gone
+
+`BacktrackVM.find` fell back to `linearFrom(start)`, which ran the **anchored** Pike VM once
+per start position -- O(n²m). `RE2Machine` is a Pike VM, so unanchored search is one pass:
+seed a start thread at every position, appended after the live threads so existing (higher
+priority, lefter) starts win, and stop seeding once a match has been seen. That is java's
+leftmost-first rule, and continuing to drain the queue afterwards is what lets a greedy
+higher-priority thread extend a match to its longest form.
+
+`runtimeEngine.findFirstIn` had the same shape and a worse cause: `CPSMatcher.findCaps`
+restarts the matcher at every position, unbudgeted. It now tries one Pike VM pass with
+captures first (`re2FindCaps`) and only falls back to CPS for programs the VM cannot lower
+(zero-width assertions).
+
+The staged `findFirstIn` and `split` were the worst of the three: they walk positions calling
+the prefix finder, which for a non-linear program delegates to CPS *per position*. Both now
+delegate wholesale to `runtimeEngine` when `isLinearlySearchable` is false, the same rule
+`matches` already used.
+
+Measured on `(?:a+)+b` with the literal present (`FindPathProbe`, best of 3):
+
+```
+n=64     staged 14.55 -> 1.12 ms      runtimeEngine 0.82 ms     java 0.40 ms
+n=256    staged 25.56 -> 0.95 ms      runtimeEngine 0.92 ms     java 1.01 ms
+n=1024   staged 49.12 -> 1.37 ms      runtimeEngine 0.92 ms     java 30.10 ms
+```
+
+Flat in n, 22x faster than java at n=1024, and 312 tests still green -- including the capture
+differentials, which is what makes the Pike VM's leftmost-first seeding safe to claim.
+
