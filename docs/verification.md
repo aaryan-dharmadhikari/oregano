@@ -889,3 +889,13 @@ matching, which the document itself presents as an argument rather than a proof.
 The two halves fail in different ways. A model-checked proof cannot see an engine that
 mis-parses `\Q…\E?`; a differential suite cannot see a theorem that is true of the
 model and false of the engine. `formal/README.md` states the boundary explicitly.
+
+### Anchors: `\b` is ASCII-word, and java's is not version-stable
+
+`\b`/`\B` agree with `java.util.regex` on every ASCII input. They cannot be compared on a
+non-ASCII letter at all: java asks `Character.isLetterOrDigit`, and its answer for `é` changed
+between the JDKs this repo builds on -- temurin 11 says `\b` matches in `"é"`, temurin 21 says it
+does not. The parity corpus therefore contains no non-ASCII input, and `AnchorParityTests` pins
+*our* answer instead: a word character is `[A-Za-z0-9_]`, as in RE2, so `\b` does not match in
+`"é"` and `\B` does. This is the same class of limitation as the code-unit/code-point note in
+§7, but it is worth its own entry because the oracle is the thing that moves.

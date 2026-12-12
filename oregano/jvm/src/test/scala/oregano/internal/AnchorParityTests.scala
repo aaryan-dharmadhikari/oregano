@@ -68,7 +68,11 @@ class AnchorParityTests extends AnyFlatSpec {
   private val inputs = Seq(
     "", "a", "b", "cat", "a cat", "cat\n", "a\r\nb", ls, "ab", "a_b",
     "a\n", "a\r\n", "a\r", "a" + nel, "a" + ls, "a" + ps, "a\nb", "b\na", "xa\n",
-    "a b", "cat\r\n", "a\n\n", "\n", "\r", "\r\n", "a\rb", eacc, "a" + eacc + "b"
+    "a b", "cat\r\n", "a\n\n", "\n", "\r", "\r\n", "a\rb"
+    // Deliberately no non-ASCII input here: java's own `\b` changed answer for a non-ASCII
+    // letter between the JDKs this repo builds on (temurin 11 says `\b` matches in "é",
+    // temurin 21 does not), so it is not an oracle a parity test can be written against. The
+    // divergence is pinned instead, in `\b and \B are ASCII-word boundaries` below.
   )
 
   for (re <- patterns) {
@@ -121,5 +125,18 @@ class AnchorParityTests extends AnyFlatSpec {
         inst.arg shouldBe code
       }
     }
+  }
+
+  it should "answer \\b and \\B with ASCII word semantics, whatever java does" in {
+    // RE2 and this engine both define a word character as `[A-Za-z0-9_]`. java's `\b` asks
+    // `Character.isLetterOrDigit`, so it counts é as a word character -- and by JDK 21 it no
+    // longer does, which is why the parity corpus above cannot contain a non-ASCII input.
+    // What must not drift is *our* answer.
+    val e = new Engines("\\b")
+    e.vmFind(eacc) shouldBe false
+    e.cpsFind(eacc) shouldBe false
+    val b = new Engines("\\B")
+    b.vmFind(eacc) shouldBe true
+    b.cpsFind(eacc) shouldBe true
   }
 }
