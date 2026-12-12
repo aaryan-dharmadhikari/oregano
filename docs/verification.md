@@ -996,3 +996,17 @@ budget checked *after* an uninterruptible call, a warm-up outside the guard that
 blocked the next one on the build lock, a method value that rebuilt its `Regex` per call, and a
 "literal present" family whose literal the pattern never used. Each is written up where it was
 found; the habit that caught them was printing what the engine returns before concluding anything.
+
+## 10. What is left
+
+Nothing on this branch is red: 323 tests on the JVM, 127 on JS, Native compiling and testing in CI,
+and every known divergence is pinned by a test that fails if the pin stops being accurate. The
+remaining items are features rather than finishing work, in the order I would take them:
+
+1. **Lazy quantifiers.** The largest gap against java; `docs/lazy-quantifiers.md` scopes it file by
+   file, including the four suites to write first. It is a two-pass change, not a patch.
+2. **`matchesWithCaps` when the linear engine cannot report spans.** §4b's budgeted fallback covers
+   matching, not this one call; the measurement is in `CapsBudgetProbe` and the wording in §4b is
+   still the honest "unbounded in exactly one case".
+3. **Backreferences, lookaround, atomic and possessive groups.** Absent from the front end. Lazy
+   quantifiers are in front of these because they need no new matching power, only a different order.
