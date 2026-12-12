@@ -74,6 +74,7 @@ class LazyParity extends AnyFlatSpec with Matchers {
                     if (!insideRepetition(pr.pattern, i)) {
                       assert(got(2 * i) == want(2 * i) && got(2 * i + 1) == want(2 * i + 1),
                         s"group $i ${(got(2 * i), got(2 * i + 1))} vs java ${(want(2 * i), want(2 * i + 1))}")
+                      ()
                     }
                     i += 1
                   }
