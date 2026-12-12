@@ -124,7 +124,14 @@ private[oregano] object CPSMatcher {
     }
 
     // FIXME: this seems to be only used with tests, can the tests just use the staging? perhaps runtime staging?
-    private def makeMatcher(pattern: Pattern, numGroups: Int)(input: CharSequence, startPos: Int, anchorEnd: Boolean): Option[Array[Int]] = {
+    private def makeMatcher(pattern: Pattern, numGroups: Int, budget: Long = -1L)(input: CharSequence, startPos: Int, anchorEnd: Boolean): Option[Array[Int]] = {
+        var steps = 0L
+        def spend(): Unit = {
+            if (budget >= 0) {
+                steps += 1
+                if (steps > budget) throw new BudgetExceeded
+            }
+        }
         val inputLen = input.length
         val groups: Array[Int] = Array.fill(numGroups * 2)(-1)
         groups(0) = startPos
@@ -134,9 +141,9 @@ private[oregano] object CPSMatcher {
             else (i, _) => if i != -1 then i else -1 // no specific end condition, just return the position
 
         def compile(p: Pattern)(cont: (Int, Array[Int]) => Int): (Int, Array[Int]) => Int = p match {
-            case Pattern.Lit(c)      => (pos, groups) => if pos < inputLen && input.charAt(pos) == c.toChar then cont(pos + 1, groups) else -1
-            case Pattern.Class(diet) => (pos, groups) => if pos < inputLen && diet.contains(input.charAt(pos).toInt) then cont(pos + 1, groups) else -1
-            case Pattern.Emp(code)   => (pos, groups) => if EmptyWidth.test(code, input, pos) then cont(pos, groups) else -1
+            case Pattern.Lit(c)      => (pos, groups) => { spend(); if pos < inputLen && input.charAt(pos) == c.toChar then cont(pos + 1, groups) else -1 }
+            case Pattern.Class(diet) => (pos, groups) => { spend(); if pos < inputLen && diet.contains(input.charAt(pos).toInt) then cont(pos + 1, groups) else -1 }
+            case Pattern.Emp(code)   => (pos, groups) => { spend(); if EmptyWidth.test(code, input, pos) then cont(pos, groups) else -1 }
             case Pattern.Cat(ps)     => ps.foldRight(cont)((sub, acc) => compile(sub)(acc))
             case Pattern.Alt(l, r) =>
                 val left = compile(l)(cont)
@@ -197,13 +204,59 @@ private[oregano] object CPSMatcher {
         else None
     }
 
+    private final class BudgetExceeded extends scala.util.control.ControlThrowable
+
+    /** Steps per call, scaled like `BacktrackVM.budgetFor`: a linear search needs
+      * O(n · pattern) steps, so a flat number is wrong in both directions. The node
+      * count is a stand-in for instruction count -- cheap to compute and monotone in
+      * what it is standing in for.
+      */
+    private def budgetFor(pattern: Pattern, len: Int): Long = {
+        val linear = 8L * (len.toLong + 1L) * (nodeCount(pattern).toLong + 1L)
+        if (linear < 20000L) 20000L else linear
+    }
+
+    private def nodeCount(p: Pattern): Int = p match {
+        case Pattern.Lit(_) | Pattern.Class(_) | Pattern.Emp(_) => 1
+        case Pattern.Cat(ps)                                    => ps.foldLeft(1)((n, q) => n + nodeCount(q))
+        case Pattern.Alt(l, r)                                  => 1 + nodeCount(l) + nodeCount(r)
+        case Pattern.Rep0(x, _)                                 => 1 + nodeCount(x)
+        case Pattern.Capture(_, x)                              => 1 + nodeCount(x)
+    }
+
+    private def hasEmptyWidth(p: Pattern): Boolean = p match {
+        case Pattern.Emp(_)      => true
+        case Pattern.Lit(_) | Pattern.Class(_) => false
+        case Pattern.Cat(ps)     => ps.exists(hasEmptyWidth)
+        case Pattern.Alt(l, r)   => hasEmptyWidth(l) || hasEmptyWidth(r)
+        case Pattern.Rep0(x, _)  => hasEmptyWidth(x)
+        case Pattern.Capture(_, x) => hasEmptyWidth(x)
+    }
+
+    /** The linear engine, as `matches` or as `lookingAt` (which is a full match of a
+      * prefix, so it is one anchored run per candidate end, longest first).
+      */
+    private def linearMatch(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
+        val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
+        if (anchorEnd) RE2Machine(prog).matches(input)
+        else {
+            var end = input.length
+            while (end >= 0) {
+                if (RE2Machine(prog).matches(input.subSequence(0, end))) return true
+                end -= 1
+            }
+            false
+        }
+    }
+
     def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
         if (!Prefilter.of(pattern).mayFullMatch(input)) None
+        // captures are not recoverable from the linear engine, so this entry point runs
+        // unbudgeted rather than answering with spans it cannot vouch for
         else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true)
 
     def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
-        if (!Prefilter.of(pattern).mayFullMatch(input)) false
-        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = true).isDefined
+        budgeted(pattern, numGroups, input, anchorEnd = true)
 
     /** `Matcher.lookingAt()`: anchored at the start, free at the end — the semantics
       * behind `findPrefixOf`, exposed so it can be checked on generated programs
@@ -211,7 +264,19 @@ private[oregano] object CPSMatcher {
       */
     def findPrefix(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
         if (!Prefilter.of(pattern).mayStartMatch(input)) false
-        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false).isDefined
+        else budgeted(pattern, numGroups, input, anchorEnd = false)
+
+    /** Run the CPS matcher under a step budget; hand over to the linear engine when it is
+      * exhausted, unless the pattern has a zero-width assertion that engine cannot lower.
+      */
+    private def budgeted(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
+        try makeMatcher(pattern, numGroups, budgetFor(pattern, input.length))(input, 0, anchorEnd).isDefined
+        catch {
+            case _: BudgetExceeded =>
+                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd).isDefined
+                else linearMatch(pattern, numGroups, input, anchorEnd)
+        }
+    }
 
     /** `Matcher.find()`: the leftmost match anywhere, i.e. try every start position in turn. */
     def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = {

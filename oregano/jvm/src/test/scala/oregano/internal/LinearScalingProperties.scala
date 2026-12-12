@@ -119,4 +119,37 @@ class LinearScalingProperties extends AnyFlatSpec {
       }
     }
   }
+
+  it should "stay bounded on counted repetition over a nullable body" in {
+    // `docs/pathology-report.md`: the two families the prefilter cannot help with, because
+    // the input contains the required literal. Both are exponential for a raw backtracker
+    // (247x and 448x per two characters) and linear for RE2Machine, so both backtracking
+    // entry points run under a step budget and hand over when it is exhausted.
+    val cases = List("(a?){12}b", "(a|a?){8}b", "(a|a?){10}b")
+    val n     = 24
+
+    cases.foreach { re =>
+      val pat   = Pattern.compile(re).pattern
+      val prog  = ProgramCompiler.compileRegexp(pat, Pattern.compile(re).groupCount)
+      val input = "a" * n + "b"
+
+      val jre    = java.util.regex.Pattern.compile(re).matcher(input).matches()
+      val linear = RE2Machine(prog).matches(input)
+      val vm     = BacktrackVM.matches(prog, input)
+      val cps    = CPSMatcher.matches(pat, Pattern.compile(re).groupCount, input)
+
+      // the hand-off must not change the verdict
+      assert(linear == jre, s"$re: RE2Machine $linear vs java $jre")
+      assert(vm == jre, s"$re: BacktrackVM fell back and disagreed: $vm vs java $jre")
+      assert(cps == jre, s"$re: CPSMatcher fell back and disagreed: $cps vs java $jre")
+
+      // and it must actually hand over rather than grind: both are within a factor of the
+      // linear engine's own cost plus the budget burn, so a 100 ms ceiling is loose by ~100x
+      def timed(f: => Boolean): Double = { val t0 = System.nanoTime(); f; (System.nanoTime() - t0) / 1e6 }
+      val tVm  = timed(BacktrackVM.matches(prog, input))
+      val tCps = timed(CPSMatcher.matches(pat, Pattern.compile(re).groupCount, input))
+      assert(tVm < 100.0, s"$re: BacktrackVM took $tVm ms, budget not bounding the search")
+      assert(tCps < 100.0, s"$re: CPSMatcher took $tCps ms, budget not bounding the search")
+    }
+  }
 }

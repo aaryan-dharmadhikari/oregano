@@ -485,8 +485,9 @@ patterns, independent of n.
 exponential remains, and §4's linear-engine claim is unaffected. `docs/pathology-report.md`
 measures exactly that boundary: `(a?){12}b` and `(a|a?){8}b` grew 247× and 448× per two
 characters *after* the filter passes, where `RE2Machine` stays linear on both. That is
-now a budgeted fallback — `BacktrackVM` runs under an `8 × n × numInst` step budget and
-hands the program to the linear engine when it is exhausted — so both are flat at ~0.8 ms
+now a budgeted fallback — `BacktrackVM` and `CPSMatcher` run under an
+`8 × n × program-size` step budget and hand the program to the linear engine when it is
+exhausted — so both are flat at ~0.8 ms
 and no pattern in the bench corpus is superlinear. Programs with a zero-width assertion
 cannot fall back (`RE2Machine` cannot lower `EMPTY_WIDTH`) and remain unbounded. It is not a
 Boyer–Moore search and has no first-character bitmap. Full analysis and the next steps
@@ -650,7 +651,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: 295 tests, 0 failed,
+- **Whole test task, JVM.** `oregano/test` in the merged tree: 296 tests, 0 failed,
   1 canceled (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored,
   0 pending. Run three times back to back, it produced that same line each time, so
   the suite itself is not flaky -- which matters here, because a suite that polices

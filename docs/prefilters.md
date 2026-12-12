@@ -129,14 +129,21 @@ literal):
 `find` needs one linear run per start position after a hand-off (O(n²m) worst case),
 because `RE2Machine` is anchored; that is still bounded, where the alternative is not.
 
+`CPSMatcher` got the same treatment, budgeted on `Pattern` node count rather than lowered
+instructions — cheaper, because a counted repetition expands to far more instructions
+than nodes: `(a|a?){8}b` now costs 0.25 ms there against 0.80 ms in `BacktrackVM`.
+`matchesWithCaps` runs unbudgeted, since the linear engine cannot report the spans.
+
 **The one hole:** a program containing a zero-width assertion cannot fall back, because
-`RE2Machine` cannot lower `EMPTY_WIDTH`. Those still run to completion under
+`RE2Machine` cannot lower `EMPTY_WIDTH`. Both engines still run those to completion under
 backtracking.
 
 ## Next, in order of value
 
-1. **Give the fallback to `CPSMatcher` too.** It has no budget; its pathological cases
-   are flat in practice but that is an observation, not a guarantee.
+1. **Budget `matchesWithCaps`.** It is the one entry point left unbudgeted, because a
+   hand-off loses captures. The fix is a linear engine that records spans (Pike VM
+   captures), which `RE2Machine` nearly is — `matchcap` already holds `[start, end]` for
+   group 0.
 2. **`First`-style bitmap**: done — `Prefilter.first` now rejects on `input.charAt(0)`
    (java's `First` node), capped at 64 characters so `.` and large classes make no claim.
 3. **`find`/`split` on the staged path**: done — `macro.scala` consults `mayContainMatch`
