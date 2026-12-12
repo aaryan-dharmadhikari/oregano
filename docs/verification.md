@@ -522,6 +522,15 @@ found a real bug: `split` had ignored java's rules about the leading empty piece
 trailing empty pieces, so `"ab".split("(?:a+)+b")` gave `["", ""]` where java gives `[]`
 and `"abc"` gave `["c"]` where java gives `["", "c"]`.
 
+**Which match is reported.** The unanchored Pike VM is the most recently changed code and
+was the least covered -- `RuntimeEngineTests` compares it to java on seven patterns ×
+fourteen hand-picked inputs. `RuntimeEngineFindProperties` samples instead: the same seven
+patterns, strings of length 0..7 over `{a,b,c,z}`, and both the staged path and
+`runtimeEngine`, against java's `find`, `lookingAt` and `split`. The shapes that matter are
+the ones where leftmost-*first* and leftmost-*longest* disagree -- `(ab|a)+c`, `(a?)+b` --
+because a Pike VM that seeds start threads in the wrong order passes every "found something"
+test and still reports a match java would not. All green on the first run.
+
 **Capture hand-off, and its one hole.** `matchesWithCaps` is budgeted as well: `RE2Machine` already
 threaded a capture array per Pike-VM thread, so `matchesWithCaps` is the verdict search with
 the spans kept. `CaptureFallbackTests` forces the hand-off with a one-step budget and
