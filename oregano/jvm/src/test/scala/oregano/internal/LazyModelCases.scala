@@ -11,11 +11,12 @@ import oregano.Regex
 import scala.util.Try
 
 /** Adversarial lazy cases suggested by three independent model reviews, plus every string of
-  * length 0-3 over {{a,b,c}} for each suggested pattern.
+  * length 0-5 over `{a,b,c}` for each suggested pattern, plus the exact inputs the models gave.
   *
   * They are separate from `LazyParity` because this is the corpus most likely to find a bug: nested
   * lazy quantifiers, captures on both sides of a lazy loop, alternations of different widths after
-  * one, and lazy bodies that can match empty.
+  * one, and lazy bodies that can match empty. The public paths use `Regex.runtimeEngine`;
+  * `Regex.runtime` is the JDK-backed fallback and would compare java against itself.
   */
 class LazyModelCases extends AnyFlatSpec with Matchers {
 

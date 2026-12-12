@@ -48,6 +48,21 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
     Regex.runtimeEngine("(a*?b*?)*?b").findPrefixOf("aaabbb") shouldBe Some("aaab")
   }
 
+  it should "match lazy loops under anchors, where the Pike VM cannot lower" in {
+    List(
+      ("^a*?b$", "aaab"),
+      ("^a*?$", "aaa")
+    ).foreach { case (re, in) =>
+      val prog = progOf(re)
+      withClue(s"backtracker /$re/ on '$in': ") {
+        BacktrackVM.matches(prog, in) shouldBe java.util.regex.Pattern.compile(re).matcher(in).matches()
+      }
+      withClue(s"runtime engine /$re/ on '$in': ") {
+        Regex.runtimeEngine(re).matches(in) shouldBe java.util.regex.Pattern.compile(re).matcher(in).matches()
+      }
+    }
+  }
+
   it should "keep nested lazy loops in the safety analysis" in {
     val prog = progOf("(a*?b*?)*?b")
     val lazyPcs = (0 until prog.numInst).filter(prog.getInst(_).op == InstOp.LOOP_LAZY)
