@@ -87,4 +87,17 @@ class PrefilterTests extends AnyFlatSpec {
     assert(!p.mayContainMatch("a" * 32), "should reject an input with no 'b'")
     assert(p.mayContainMatch("a" * 32 + "b"))
   }
+
+  it should "make no first-character claim for a class too large to list" in {
+    // `.` is the whole BMP. Building a set of it cost 65 536 insertions per analysis pass and made
+    // `(.*)*b` take 20-28 ms to compile; the analysis now counts ranges and gives up. What must not
+    // change is the answer: a big class makes no claim, a small one does.
+    def firstOf(re: String): Set[Int] = Prefilter.of(Pattern.compile(re).pattern).first
+    firstOf(".") shouldBe Set.empty
+    firstOf(".*b") shouldBe Set.empty
+    firstOf("[^a]*b") shouldBe Set.empty
+    firstOf("ab") shouldBe Set('a'.toInt)
+    // the loop is nullable, so a match either starts with a-z or is just "#": both are claimed
+    firstOf("[a-z]*#") shouldBe (('a' to 'z').map(_.toInt).toSet + '#'.toInt)
+  }
 }

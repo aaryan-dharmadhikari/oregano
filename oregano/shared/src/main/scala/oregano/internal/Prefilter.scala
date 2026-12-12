@@ -136,9 +136,20 @@ private[internal] object Prefilter {
       val s = new String(Array(c.toChar))
       Analysis(1, s, s, Set(c), Some(Set(c)), nullable = false)
     case Pattern.Class(d) =>
-      // a class is one character, but only a small one is worth carrying as a set
-      val chars = d.toIterator.flatMap(r => (r.start to r.end)).toSet
-      Analysis(1, "", "", Set.empty, if (chars.size > FirstSetLimit) None else Some(chars), nullable = false)
+      // A class is one character, but only a small one is worth carrying as a set -- and it has
+      // to be measured *before* it is built: `.` is the whole BMP, so materialising it was 65 536
+      // set insertions per visit, and `analyse` visits an element up to three times (first run,
+      // prefix run, suffix run), which made `(.*)*b` cost 20-28 ms to compile where `(?:a+)+b`
+      // costs 0.3. Counting ranges and bailing out is O(ranges).
+      var size = 0
+      val it   = d.toIterator
+      while (it.hasNext && size <= FirstSetLimit) {
+        val r = it.next()
+        size += r.end - r.start + 1
+      }
+      val chars = if (size > FirstSetLimit) None
+                  else Some(d.toIterator.flatMap(r => (r.start to r.end)).toSet)
+      Analysis(1, "", "", Set.empty, chars, nullable = false)
     case Pattern.Emp(_)  => Analysis(0, "", "", Set.empty, Some(Set.empty), nullable = true)
     case Pattern.Cat(ps) => analyseCat(ps)
     case Pattern.Alt(a, b) =>

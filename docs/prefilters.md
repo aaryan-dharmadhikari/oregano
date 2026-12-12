@@ -247,3 +247,21 @@ Flat in n, 22x faster than java at n=1024, with the full suite green -- includin
 differentials and `RuntimeEngineFindProperties`, which is what makes the Pike VM's
 leftmost-first seeding safe to claim.
 
+## Compilation cost: `.` was materialised into a 65 536-element set
+
+`ProgramCompiler.compileRegexp("(.*)*b")` took **20-28 ms** where `(?:a+)+b` took 0.3 ms, for a
+nine-instruction program. The cost was not in the compiler: `Prefilter.analyse` turned every
+`Pattern.Class` into a `Set[Int]` of its members before asking whether it was small enough, and `.`
+is the whole BMP -- 65 536 insertions. `analyse` visits a sub-pattern up to three times (first run,
+prefix run, suffix run), so a dot cost ~200 000 insertions per compile, and every `X.regex`
+construction or `runtimeEngine` build paid it.
+
+The class is now measured by counting ranges and bailing out past `FirstSetLimit`, which is O(ranges).
+`PrefilterTests` pins the answers that must not change: `.`, `.*b` and `[^a]*b` make no
+first-character claim, `ab` claims `a`, and `[a-z]*#` claims `a-z` plus `#` because the loop is
+nullable.
+
+```
+compileRegexp("(.*)*b")   20-28 ms  ->  0.6 ms
+first call on a staged class  57-71 ms  ->  0.9 ms
+```
