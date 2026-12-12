@@ -2,7 +2,7 @@
 
 Everything below is on one branch, merging nine unit branches (`u1`–`u9`), the verification
 work behind `docs/verification.md`, and a later performance/robustness pass. State at the
-time of writing: **304 tests, 0 failed, 0 pending**; **124 tests green on Scala.js**;
+time of writing: **309 tests, 0 failed, 0 pending**; **125 tests green on Scala.js**;
 `formal/` builds with no `sorry`.
 
 ## Verification: five invariant suites
@@ -78,8 +78,8 @@ java unsets, and priority order under a counted repetition over a nullable body.
 ## Verifying it
 
 ```bash
-sbt oregano/test        # 304 tests, ~10 s
-sbt oreganoJS/test      # 124 tests; the java-oracle suites are JVM-only by design
+sbt oregano/test        # 309 tests, ~10 s
+sbt oreganoJS/test      # 125 tests; the java-oracle suites are JVM-only by design
 sbt "benchmark/runMain oregano.bench.PathologyBench"   # the pathology report
 cd formal && lake build # Lean, no Mathlib needed; needs elan on PATH
 ```
