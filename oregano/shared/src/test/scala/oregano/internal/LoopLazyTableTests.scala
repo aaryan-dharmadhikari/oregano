@@ -76,6 +76,8 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
       ("\\bcat\\b", "cat"),
       ("\\Bcat", "cat"),
       ("^(a*?)*?b$", "ab"),
+      ("^(a*?|b)*?b$", "aab"),
+      ("^(a*?|b)*?b$", "ab"),
       ("^(a*?b*?)*?$", "aaabbb")
     ).foreach { case (re, in) =>
       val pr = Pattern.compile(re)
