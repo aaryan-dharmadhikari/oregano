@@ -522,6 +522,14 @@ found a real bug: `split` had ignored java's rules about the leading empty piece
 trailing empty pieces, so `"ab".split("(?:a+)+b")` gave `["", ""]` where java gives `[]`
 and `"abc"` gave `["c"]` where java gives `["", "c"]`.
 
+**Counted repetition, exhaustively.** `{n,m}` has produced more trouble on this branch than any
+other construct: it could not be staged at all, it exhausted the compiler heap once `NOP` was
+handled, and the Backoffs fast path exists because fixed-width repetition is where a backtracker
+goes exponential. `CountingProperties` takes 13 patterns — including the degenerate bounds no
+example reaches (`a{0}`, `a{0,0}`, `a{0,1}`, `a{2,}`) and the capture-carrying ones
+(`(a*){2}`, `(a?){2}`, `(a|ab){1,2}`) — and matches every string over `{a,b}` of length 0…4 on
+both engines, with capture spans compared to java. 403 cases per engine, all agreeing.
+
 **What the parser accepts.** The escape gap was found by accident, in a test about character
 classes, so `ParserDifferential` asks it directly: a corpus of ~60 patterns covering literals,
 escapes, classes, groups, alternation, nesting, quantifiers, anchors and the malformed forms a
