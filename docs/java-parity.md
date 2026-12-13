@@ -31,9 +31,9 @@ new one fails the build; `unsupported` families are expected today and only repo
 
 | bucket | families |
 |---|---|
-| Agrees | 15 |
-| Diverges | 2 |
-| Unsupported | 22 |
+| Agrees | 29 |
+| Diverges | 1 |
+| Unsupported | 9 |
 | OursOnly | 0 |
 | (both reject) | 0 |
 
@@ -45,28 +45,28 @@ new one fails the build; `unsupported` families are expected today and only repo
 | alternation (Agrees) | `a\|b`<br>`cat\|dog` | ok<br>ok | ok<br>ok | 5/5<br>4/4 | — |
 | star * (Agrees) | `a*b`<br>`(ab)*` | ok<br>ok | ok<br>ok | 6/6<br>4/4 | — |
 | plus + (Agrees) | `a+b`<br>`(ab)+` | ok<br>ok | ok<br>ok | 5/5<br>4/4 | — |
-| optional ? (Unsupported) | `ab?`<br>`a?` | rejected: Invalid regex: ab?<br>rejected: Invalid regex: a? | ok<br>ok | 0/0<br>0/0 | — |
-| exactly {n} (Unsupported) | `ab{2}`<br>`(ab){2}` | rejected: Invalid regex: ab{2}<br>rejected: Invalid regex: (ab){2} | ok<br>ok | 0/0<br>0/0 | — |
-| at least {n,} (Unsupported) | `ab{2,}`<br>`a{2,}` | rejected: Invalid regex: ab{2,}<br>rejected: Invalid regex: a{2,} | ok<br>ok | 0/0<br>0/0 | — |
-| between {n,m} (Unsupported) | `ab{2,3}`<br>`a{1,2}` | rejected: Invalid regex: ab{2,3}<br>rejected: Invalid regex: a{1,2} | ok<br>ok | 0/0<br>0/0 | — |
-| lazy *? (Unsupported) | `a*?b`<br>`<.*?>` | rejected: Invalid regex: a*?b<br>rejected: Invalid regex: <.*?> | ok<br>ok | 0/0<br>0/0 | — |
-| lazy +? (Unsupported) | `a+?b`<br>`<.+?>` | rejected: Invalid regex: a+?b<br>rejected: Invalid regex: <.+?> | ok<br>ok | 0/0<br>0/0 | — |
-| lazy ?? (Unsupported) | `ab??`<br>`a??b` | rejected: Invalid regex: ab??<br>rejected: Invalid regex: a??b | ok<br>ok | 0/0<br>0/0 | — |
+| optional ? (Agrees) | `ab?`<br>`a?` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
+| exactly {n} (Agrees) | `ab{2}`<br>`(ab){2}` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
+| at least {n,} (Agrees) | `ab{2,}`<br>`a{2,}` | ok<br>ok | ok<br>ok | 3/3<br>3/3 | — |
+| between {n,m} (Agrees) | `ab{2,3}`<br>`a{1,2}` | ok<br>ok | ok<br>ok | 4/4<br>4/4 | — |
+| lazy *? (Agrees) | `a*?b`<br>`<.*?>` | ok<br>ok | ok<br>ok | 4/4<br>4/4 | — |
+| lazy +? (Agrees) | `a+?b`<br>`<.+?>` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
+| lazy ?? (Agrees) | `ab??`<br>`a??b` | ok<br>ok | ok<br>ok | 3/3<br>3/3 | — |
 | capturing group (Agrees) | `(a)(b)c`<br>`(a+)(b+)` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
 | non-capturing group (Agrees) | `(?:ab)+c`<br>`(?:a\|b)+` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
 | nested groups (Agrees) | `((a)(b))+c`<br>`((ab)+)c` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
-| dot . (Diverges) | `.`<br>`a.c` | ok<br>ok | ok<br>ok | 4/6<br>3/4 | input "\r": oregano=true java=false |
+| dot . (Agrees) | `.`<br>`a.c` | ok<br>ok | ok<br>ok | 6/6<br>4/4 | — |
 | class [abc] (Agrees) | `[abc]+`<br>`[abc]x` | ok<br>ok | ok<br>ok | 5/5<br>3/3 | — |
 | range [a-z] (Agrees) | `[a-z]+`<br>`[a-z0-9]+` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
 | negated [^a] (Agrees) | `[^a]+`<br>`[^abc]` | ok<br>ok | ok<br>ok | 5/5<br>3/3 | — |
-| set escape in class [\d] (Unsupported) | `[\d]+`<br>`[\w-]+` | rejected: Invalid regex: [\d]+<br>rejected: Invalid regex: [\w-]+ | ok<br>ok | 0/0<br>0/0 | — |
+| set escape in class [\d] (Agrees) | `[\d]+`<br>`[\w-]+` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
 | digit \d (Agrees) | `\d+`<br>`\d\d` | ok<br>ok | ok<br>ok | 4/4<br>3/3 | — |
 | word \w (Agrees) | `\w+`<br>`\w-\w` | ok<br>ok | ok<br>ok | 4/4<br>2/2 | — |
 | space \s (Agrees) | `\s+`<br>`a\sb` | ok<br>ok | ok<br>ok | 5/5<br>3/3 | — |
 | negated digit \D (Agrees) | `\D+`<br>`\D\d` | ok<br>ok | ok<br>ok | 4/4<br>2/2 | — |
-| anchors ^abc$ (Unsupported) | `^abc$`<br>`^a.c$` | rejected: Invalid regex: ^abc$<br>rejected: Invalid regex: ^a.c$ | ok<br>ok | 0/0<br>0/0 | — |
-| word boundary \babc\b (Unsupported) | `\babc\b` | rejected: Invalid regex: \babc\b | ok | 0/0 | — |
-| absolute \Aabc\z (Unsupported) | `\Aabc\z` | rejected: Invalid regex: \Aabc\z | ok | 0/0 | — |
+| anchors ^abc$ (Agrees) | `^abc$`<br>`^a.c$` | ok<br>ok | ok<br>ok | 4/4<br>2/2 | — |
+| word boundary \babc\b (Agrees) | `\babc\b` | ok | ok | 4/4 | — |
+| absolute \Aabc\z (Agrees) | `\Aabc\z` | ok | ok | 3/3 | — |
 | escapes (Agrees) | `a\.b`<br>`a\nb`<br>`\x41`<br>`\u0041`<br>`\012` | ok<br>ok<br>ok<br>ok<br>ok | ok<br>ok<br>ok<br>ok<br>ok | 2/2<br>2/2<br>2/2<br>2/2<br>2/2 | — |
 | flag group (?i) (Unsupported) | `(?i)abc`<br>`(?i)[a-z]+` | rejected: Invalid regex: (?i)abc<br>rejected: Invalid regex: (?i)[a-z]+ | ok<br>ok | 0/0<br>0/0 | — |
 | flag group (?s) (Unsupported) | `(?s).`<br>`(?s)a.c` | rejected: Invalid regex: (?s).<br>rejected: Invalid regex: (?s)a.c | ok<br>ok | 0/0<br>0/0 | — |
@@ -78,33 +78,13 @@ new one fails the build; `unsupported` families are expected today and only repo
 | possessive a*+ (Diverges) | `a*+`<br>`a++b`<br>`a*+a` | ok<br>ok<br>ok | ok<br>ok<br>ok | 3/3<br>3/3<br>0/3 | input "aaa": oregano=true java=false |
 | atomic (?>a) (Unsupported) | `(?>a)`<br>`(?>a*)b` | rejected: Invalid regex: (?>a)<br>rejected: Invalid regex: (?>a*)b | ok<br>ok | 0/0<br>0/0 | — |
 | unicode property \p{L} (Unsupported) | `\p{L}+`<br>`\p{Lu}+` | rejected: Invalid regex: \p{L}+<br>rejected: Invalid regex: \p{Lu}+ | ok<br>ok | 0/0<br>0/0 | — |
-| posix property \p{Alpha} (Unsupported) | `\p{Alpha}+` | rejected: Invalid regex: \p{Alpha}+ | ok | 0/0 | — |
-| quoted \Qa.b\E (Unsupported) | `\Qa.b\E`<br>`\Qa+\E` | rejected: Invalid regex: \Qa.b\E<br>rejected: Invalid regex: \Qa+\E | ok<br>ok | 0/0<br>0/0 | — |
+| posix property \p{Alpha} (Agrees) | `\p{Alpha}+` | ok | ok | 3/3 | — |
+| quoted \Qa.b\E (Agrees) | `\Qa.b\E`<br>`\Qa+\E` | ok<br>ok | ok<br>ok | 2/2<br>2/2 | — |
 
 ## Unsupported patterns
 
 | pattern | oregano rejection message |
 |---|---|
-| `ab?` | Invalid regex: ab? |
-| `a?` | Invalid regex: a? |
-| `ab{2}` | Invalid regex: ab{2} |
-| `(ab){2}` | Invalid regex: (ab){2} |
-| `ab{2,}` | Invalid regex: ab{2,} |
-| `a{2,}` | Invalid regex: a{2,} |
-| `ab{2,3}` | Invalid regex: ab{2,3} |
-| `a{1,2}` | Invalid regex: a{1,2} |
-| `a*?b` | Invalid regex: a*?b |
-| `<.*?>` | Invalid regex: <.*?> |
-| `a+?b` | Invalid regex: a+?b |
-| `<.+?>` | Invalid regex: <.+?> |
-| `ab??` | Invalid regex: ab?? |
-| `a??b` | Invalid regex: a??b |
-| `[\d]+` | Invalid regex: [\d]+ |
-| `[\w-]+` | Invalid regex: [\w-]+ |
-| `^abc$` | Invalid regex: ^abc$ |
-| `^a.c$` | Invalid regex: ^a.c$ |
-| `\babc\b` | Invalid regex: \babc\b |
-| `\Aabc\z` | Invalid regex: \Aabc\z |
 | `(?i)abc` | Invalid regex: (?i)abc |
 | `(?i)[a-z]+` | Invalid regex: (?i)[a-z]+ |
 | `(?s).` | Invalid regex: (?s). |
@@ -123,16 +103,11 @@ new one fails the build; `unsupported` families are expected today and only repo
 | `(?>a*)b` | Invalid regex: (?>a*)b |
 | `\p{L}+` | Invalid regex: \p{L}+ |
 | `\p{Lu}+` | Invalid regex: \p{Lu}+ |
-| `\p{Alpha}+` | Invalid regex: \p{Alpha}+ |
-| `\Qa.b\E` | Invalid regex: \Qa.b\E |
-| `\Qa+\E` | Invalid regex: \Qa+\E |
 
 ## Divergences
 
 | pattern | first divergence |
 |---|---|
-| `.` | input "\r": oregano=true java=false |
-| `a.c` | input "a\rc": oregano=true java=false |
 | `a*+a` | input "aaa": oregano=true java=false |
 
 ## Accepted by Oregano, rejected by java
