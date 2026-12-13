@@ -176,6 +176,25 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
     prog("(a*b)*").hasGuardedGreedyLoop shouldBe false
   }
 
+  it should "use Java's line terminators for dot and reject EOF as a rune" in {
+    val dotPattern = Pattern.compile(".")
+    val dotProg = ProgramCompiler.compileRegexp(dotPattern.pattern, dotPattern.groupCount)
+    dotProg.insts.exists(_.op == InstOp.RUNE_ANY_NOT_NL) shouldBe true
+    val explicit = Pattern.compile("[^\\n]")
+    val explicitProg = ProgramCompiler.compileRegexp(explicit.pattern, explicit.groupCount)
+    explicitProg.insts.exists(_.op == InstOp.RUNE_ANY_NOT_NL) shouldBe false
+
+    val dot = Regex.runtimeEngine(".")
+    dot.matches("a") shouldBe true
+    for (c <- List('\n', '\r', 0x85.toChar, 0x2028.toChar, 0x2029.toChar)) {
+      dot.matches(c.toString) shouldBe false
+    }
+    val trailing = Regex.runtimeEngine("a.")
+    trailing.matches("a") shouldBe false
+    trailing.findFirstIn("a") shouldBe None
+    trailing.findPrefixOf("a") shouldBe None
+  }
+
   it should "keep nested lazy loops in the safety analysis" in {
     val prog = progOf("(a*?b*?)*?b")
     val lazyPcs = (0 until prog.numInst).filter(prog.getInst(_).op == InstOp.LOOP_LAZY)

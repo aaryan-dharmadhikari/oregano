@@ -332,10 +332,14 @@ class RE2Machine(val prog: Prog) extends Machine {
                             matchedHere = true
                             free(runq, j + 1)
 
-                    case InstOp.RUNE => addNext = inst.matchRune(rune)
-                    case InstOp.RUNE1 => addNext = rune == inst.runes(0)
-                    case InstOp.RUNE_ANY => addNext = true
-                    case InstOp.RUNE_ANY_NOT_NL => addNext = rune != '\n'
+                    // A consuming instruction never matches EOF. Without the `rune >= 0`
+                    // guards the any-rune opcodes accepted -1 and could synthesise a match
+                    // one position past the input.
+                    case InstOp.RUNE => addNext = rune >= 0 && inst.matchRune(rune)
+                    case InstOp.RUNE1 => addNext = rune >= 0 && rune == inst.runes(0)
+                    case InstOp.RUNE_ANY => addNext = rune >= 0
+                    case InstOp.RUNE_ANY_NOT_NL =>
+                        addNext = rune >= 0 && !Pattern.isLineTerminator(rune)
                     case _ => throw new IllegalStateException(s"bad inst: ${inst.op}")
                 }
                 if (addNext) t = add(inst.out, pos + 1, t.cap, nextq, t, input)

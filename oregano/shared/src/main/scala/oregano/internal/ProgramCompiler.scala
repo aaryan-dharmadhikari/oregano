@@ -122,7 +122,7 @@ class ProgramCompiler {
         inst.op =
             //   if ((flags & RE2.FOLD_CASE) == 0 && runes.length == 1) InstOp.RUNE1 else
             if (runes.length == 1) InstOp.RUNE1
-            else if (runes.sameElements(Array(0, '\n' - 1, '\n' + 1, Utils.MAX_RUNE))) InstOp.RUNE_ANY_NOT_NL
+            else if (runes.sameElements(Pattern.javaDotRunes)) InstOp.RUNE_ANY_NOT_NL
             else if (runes.sameElements(Array(0, Utils.MAX_RUNE))) InstOp.RUNE_ANY
             else InstOp.RUNE
 

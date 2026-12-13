@@ -795,13 +795,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **352 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **353 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **142 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **143 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -932,7 +932,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 352 / JS 142 are green.
+JVM 353 / JS 143 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1013,7 +1013,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 352 tests on the JVM, 142 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 353 tests on the JVM, 143 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1123,9 +1123,9 @@ nonzero offset. The budgeted CPS fallback now also hands assertion programs to t
 forces a one-step handoff in `LoopLazyTableTests`. The old unbudgeted CPS assertion path is
 gone.
 
-`AnchorLazyParity` adds 108 lazy/assertion patterns over inputs of length 0–6 on
-`{a,b,\n}` plus `\r\n` cases: 118,368 comparisons each for full match, group-0 captures,
-unanchored find and `lookingAt`. The corpus includes Ergo-suggested `.`, class-atom and bounded
+`AnchorLazyParity` adds 119 lazy/assertion patterns over inputs of length 0–6 on
+`{a,b,\n}` plus CR/NEL/LS/PS cases: 131,376 comparisons each for full match, group-0
+captures, unanchored find and `lookingAt`. The corpus includes Ergo-suggested `.`, class-atom and bounded
 lazy shapes, and newline-sensitive `$`/`\Z`/`\z` cases; no Java disagreement.
 
 A Pike queue-order edge was found while extending the corpus: a greedy loop with a nullable
@@ -1140,6 +1140,12 @@ Java-priority CPS matcher for it. Full-match verdict and captures remain on the 
 `benchmark/.../LinearFallbackProbe` measures the remaining Pike fallbacks on the catastrophic
 `(a+)+b` / `"a" * n + "c"` shape: prefix captures 0.277/0.394/0.652 ms, split 0.065/0.121/0.296
 ms and find 0.054/0.117/0.293 ms at n=256/1024/4096, linear rather than exponential.
+
+Dot now follows java's default line terminators: `Pattern.javaDotSet` excludes LF, CR, NEL,
+LS and PS, `ProgramCompiler` recognises that exact range set as `RUNE_ANY_NOT_NL`, and the Pike
+step rejects EOF (`rune == -1`) for every consuming opcode. Explicit `[^\n]` stays a generic
+class and keeps its old meaning. `JavaParityMatrixTests` now has only the possessive `a*+`
+family in `knownDivergences`; the previous `dot .` divergence is gone.
 
 `benchmark/.../BacktrackTrailProbe` compares direct `BacktrackVM.matches` on the current tree
 with the pre-trail `bfe2e9d`, best of 7 after warm-up on the same pinned core. Loop-free

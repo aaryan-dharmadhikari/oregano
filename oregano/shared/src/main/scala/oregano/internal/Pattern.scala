@@ -75,6 +75,20 @@ object Pattern {
     }
     */
 
+    /** Java's `Pattern` line terminators, which default `.` excludes. */
+    private[internal] val javaLineTerminators: List[Int] = List(0x000a, 0x000d, 0x0085, 0x2028, 0x2029)
+
+    private[internal] def isLineTerminator(r: Int): Boolean = javaLineTerminators.contains(r)
+
+    /** The default-dot class, and its flattened range representation for the compiler's
+      * opcode recognition.
+      */
+    private[internal] val javaDotSet: Diet[Int] =
+        javaLineTerminators.foldLeft(Regex.AllSet)((set, c) => set -- Diet.one(c))
+
+    private[internal] val javaDotRunes: Array[Int] =
+        javaDotSet.toIterator.flatMap(r => Array(r.start, r.end)).toArray
+
     def lit(c: Int): Pattern = Pattern.Lit(c)
     def concat(ps: Pattern*): Pattern = Pattern.Cat(ps.toList)
     def alt(p1: Pattern, p2: Pattern): Pattern = Pattern.Alt(p1, p2)
@@ -205,9 +219,10 @@ class PatternBuilder {
         case Regex.InputEnd          => Pattern.Emp(32)
         case Regex.InputEndSansFinal => Pattern.Emp(64)
 
-        // Dot matches any character except newline, there is a flag to change this, could be handled
-        // Could keep a Pattern.Dot, but for now, we can use a class that matches all characters except newline as is default
-        case Regex.Dot => Pattern.Class(Regex.AllSet -- Diet.one('\n'.toInt))
+        // Java's default `.` excludes every line terminator, not just LF: CR, NEL, LS and PS
+        // too. `ProgramCompiler` recognises this exact range set and uses the compact
+        // RUNE_ANY_NOT_NL opcode for it; an explicit `[^\n]` stays a generic class.
+        case Regex.Dot => Pattern.Class(Pattern.javaDotSet)
         case _ => throw IllegalArgumentException(s"Unsupported regex: $regex")
     }
 

@@ -32,7 +32,10 @@ class AnchorLazyParity extends AnyFlatSpec with Matchers {
             // Greedy loops with a nullable lazy/alternative body: Pike queue-order edges.
             "(a*?)*", "(a*?)*?", "(a*?)+", "(a*?)+?", "(a*?){1,3}", "(a*?){1,3}?",
             "(|a)*", "(a|)*", "(a*?|b)*", "(a|b*?)*", "(a*?b*?)*", "(a*?b*?)*?",
-            "^(a*?)*$", "^(a*?)*?b$", "^(a*?)*b$"
+            "^(a*?)*$", "^(a*?)*?b$", "^(a*?)*b$",
+            // Dot and Java's full line-terminator set, plus EOF-consuming shapes.
+            ".", ".*", ".*?", "a.", "a.*", "a[^x]", "a[\\s\\S]", "^.*$", "^.*?$",
+            "\\A.*?\\Z", "^.+?\\z", "(.?)*", "(.?)*?"
         )).distinct
     }
 
@@ -42,7 +45,8 @@ class AnchorLazyParity extends AnyFlatSpec with Matchers {
             if (k == 0) Vector(prefix)
             else alphabet.flatMap(c => words(k - 1, prefix + c))
         words(n, "")
-    }.toVector ++ Vector("\r\n", "a\r\n", "aa\r\n")
+    }.toVector ++ Vector("\r\n", "a\r\n", "aa\r\n", "\r", "\u0085", "\u2028", "\u2029",
+        "a\r", "a\u0085", "a\u2028", "a\u2029")
 
     private def javaGroup0(m: java.util.regex.Matcher): Option[(Int, Int)] =
         if (m.find()) Some((m.start, m.end)) else None
