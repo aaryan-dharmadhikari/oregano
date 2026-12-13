@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **141 tests, 0 failed**. `NativePlatform` is built by CI on
+  After both fixes the JS suite runs **143 tests, 0 failed**. `NativePlatform` is built by CI on
 every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
 second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
 `(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
@@ -572,19 +572,19 @@ the ones where leftmost-*first* and leftmost-*longest* disagree -- `(ab|a)+c`, `
 because a Pike VM that seeds start threads in the wrong order passes every "found something"
 test and still reports a match java would not. All green on the first run.
 
-**Capture hand-off, and its one hole.** `matchesWithCaps` is budgeted as well: `RE2Machine` already
+**Capture hand-off.** `matchesWithCaps` is budgeted as well: `RE2Machine` already
 threaded a capture array per Pike-VM thread, so `matchesWithCaps` is the verdict search with
 the spans kept. `CaptureFallbackTests` forces the hand-off with a one-step budget and
 compares the spans to `java.util.regex` exactly on six patterns, plus asserts that forcing
 the hand-off never changes the answer.
 
-The hole is structural, not measured: a program containing a zero-width assertion cannot be
-lowered to the Pike VM, so that path runs the CPS matcher with no budget. `CapsBudgetProbe`
-says how much that costs today — `(a?){12}b`, `(a|a?)+c` and `(?:a+)+b` on
-`lit + "a"*n + "z"` are 0.08–1.9 ms flat at n = 16…32, and the assertion witness
-`(\b|a{0,3})+b` is 0.06–0.14 ms flat to n = 96. So the budget is missing where the argument
-needs it, and no witness has yet been found that makes it visible; that is a weaker claim
-than "unbudgeted and therefore unsafe", and it is the one the evidence supports.
+The structural hole this section originally recorded is now closed. `RE2Machine` evaluates
+`EMPTY_WIDTH` in its epsilon closure, so programs containing zero-width assertions use the
+same bounded hand-off (§9.13). The remaining unbudgeted defensive path is only for an
+instruction the Pike VM cannot lower at all. `CapsBudgetProbe` still says what the old path
+cost: `(a?){12}b`, `(a|a?)+c` and `(?:a+)+b` on `lit + "a"*n + "z"` were 0.08–1.9 ms flat
+at n = 16…32; the assertion witness `(\b|a{0,3})+b` was 0.06–0.14 ms flat to n = 96. Those
+measurements are historical, not a description of the current assertion path.
 
 **Staged ReDoS.** The staged matcher inlines the backtracker, so the runtime step budgets
 did not reach it: `"(?:a+)+b".regex` grew 2.2 → 31.6 ms over n = 12…22 on inputs that

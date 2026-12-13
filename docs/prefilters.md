@@ -126,8 +126,9 @@ literal):
 | `(a?){12}b` | 247× per two characters | flat ~0.8 ms |
 | `(a\|a?){8}b` | 448× per two characters | flat ~0.8 ms |
 
-`find` needs one linear run per start position after a hand-off (O(n²m) worst case),
-because `RE2Machine` is anchored; that is still bounded, where the alternative is not.
+`find` now makes one unanchored Pike pass after a hand-off, not one anchored run per start
+position. That removes the quadratic fallback described below while keeping the search
+bounded.
 
 `CPSMatcher` got the same treatment, budgeted on `Pattern` node count rather than lowered
 instructions — cheaper, because a counted repetition expands to far more instructions

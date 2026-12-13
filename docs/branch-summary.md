@@ -15,7 +15,7 @@ Each tied to a claim in `docs/verification.md`:
 | `CaptureSanityProperties` | capture spans are well formed, laminar, and identical to java's outside the documented divergences |
 | `DeterminismProperties` | the same input gives the same answer, and a failed call leaves no state |
 | `LinearScalingProperties` | the linear engine's *work* doubles with the input, measured in queue visits |
-| `BackoffsCompletenessProperties` | Theorem 1's boundary, exhaustively over 18 families |
+| `BackoffsCompletenessProperties` | Theorem 1's boundary, exhaustively over 17 families |
 
 Differential suites, all against `java.util.regex` as the oracle: `RuntimeEngineTests` (the
 public API), `StagedApiTests` + `StagedApiProperties` (split / find / unapplySeq, fixed table
@@ -23,7 +23,7 @@ and random inputs), `RuntimeEngineFindProperties` (which match is reported, left
 included), `CharClassProperties` (17 classes × every Latin-1 character), `CountingProperties`
 (counted repetitions, degenerate bounds, captures), `ParserDifferential` (accepts and rejects what
 java does), `FindCaptureDifferential` (the spans of a *find*, 179 comparisons),
-`SplitDifferential` (434 comparisons over 0–4 character inputs), `AnchorParityTests`.
+`SplitDifferential` (runtime, staged, lazy-separator and dot/line-terminator corpora), `AnchorParityTests`.
 
 ## Defects found and fixed
 
@@ -128,11 +128,13 @@ above.
   outside it.
 - No Unicode coverage: the generator is ASCII, and case folding is still TODO in
   `Inst.matchRune`. Code-unit vs code-point behaviour is documented, not fixed.
-- Capture queries are budgeted except for one structural case: a program containing a
-  zero-width assertion cannot be handed to the Pike VM (`EMPTY_WIDTH` is not lowerable), so
-  `matchesWithCaps` runs the CPS matcher with no budget. Measured (`CapsBudgetProbe`): ordinary
-  adversarial patterns stay under 2 ms flat at n = 16…32, and the one assertion witness tried —
-  `(\b|a{0,3})+b` — is flat to n=96 as well. A hole in the argument, not an observed blow-up.
+- Capture queries are budgeted. `RE2Machine` evaluates `EMPTY_WIDTH` in its epsilon
+  closure, so assertion programs use the bounded Pike hand-off; only an instruction the Pike
+  VM cannot lower at all retains the defensive unbudgeted path. `LoopLazyTableTests` forces
+  the hand-off with a one-step budget.
+- Zero-width assertions work in the runtime engines, but the `.regex` macro still refuses to
+  expand a program containing one (`Unsupported op: EMPTY_WIDTH`, a compile-time abort). The
+  staged linear engine is not wired into `Regex`.
 - There is no `split(CharSequence, Int)`, so java's limit rules above 0 are unobservable here.
 - No unexplained boundaries left: an earlier note claimed `(a|b)*c` overflowed at ~1M
   characters; that was a probe building its *pattern* from the input, so java compiled a
