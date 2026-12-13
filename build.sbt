@@ -19,6 +19,8 @@ inThisBuild(List(
     scalaVersion := Scala3,
     // CI Configuration
     tlCiReleaseBranches := Seq("main"),
+    // This is a development fork: do not attempt a release publish on main.
+    githubWorkflowPublishCond := Some("github.event.repository.fork == false"),
     tlCiScalafmtCheck := false,
     tlCiHeaderCheck := true,
     githubWorkflowJavaVersions := Seq(Java11, Java17, Java21),
