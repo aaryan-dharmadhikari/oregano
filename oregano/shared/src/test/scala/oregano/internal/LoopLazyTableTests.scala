@@ -163,6 +163,19 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
     }
   }
 
+  it should "flag greedy loops with nullable bodies for Java-priority fallbacks" in {
+    def prog(re: String): Prog = {
+        val p = Pattern.compile(re)
+        ProgramCompiler.compileRegexp(p.pattern, p.groupCount)
+    }
+    prog("(a*?)*").hasGuardedGreedyLoop shouldBe true
+    prog("(a|b*?)*").hasGuardedGreedyLoop shouldBe true
+    prog("(a?)*").hasGuardedGreedyLoop shouldBe true
+    prog("(a*?)*?").hasGuardedGreedyLoop shouldBe false
+    prog("(a*?b*?)*?").hasGuardedGreedyLoop shouldBe false
+    prog("(a*b)*").hasGuardedGreedyLoop shouldBe false
+  }
+
   it should "keep nested lazy loops in the safety analysis" in {
     val prog = progOf("(a*?b*?)*?b")
     val lazyPcs = (0 until prog.numInst).filter(prog.getInst(_).op == InstOp.LOOP_LAZY)

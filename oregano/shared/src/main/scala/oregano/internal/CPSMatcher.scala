@@ -289,10 +289,18 @@ private[oregano] object CPSMatcher {
         if (!Prefilter.of(pattern).mayStartMatch(input)) false
         else budgeted(pattern, numGroups, input, anchorEnd = false)
 
-    /** `lookingAt` with captures: the match must start at 0, and may end anywhere. */
+    /** `lookingAt` with captures: the match must start at 0, and may end anywhere. One Pike
+      * pass; falls back to CPS only if the program cannot be lowered.
+      */
     def prefixCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
         if (!Prefilter.of(pattern).mayStartMatch(input)) None
-        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
+        else {
+            val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
+            if (prog.hasGuardedGreedyLoop) makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
+            else
+                try RE2Machine(prog).matchesPrefixWithCaps(input)
+                catch { case _: Throwable => makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false) }
+        }
 
     /** One unanchored Pike VM pass from `from`, captures included.
       *
@@ -302,6 +310,7 @@ private[oregano] object CPSMatcher {
       */
     private[oregano] def re2FindCaps(prog: Prog, input: CharSequence, from: Int): Option[Option[Array[Int]]] =
         if (from > input.length) Some(None)
+        else if (prog.hasGuardedGreedyLoop) None
         else
             try {
                 val m = RE2Machine(prog)

@@ -32,6 +32,26 @@ final case class Prog(insts: IArray[Inst], start: Int, numCap: Int,
         while (i < insts.length && !hit) { if (insts(i).op == InstOp.LOOP_LAZY) hit = true; i += 1 }
         hit
     }
+
+    /** A greedy loop whose body can return to the head without consuming input. The Pike
+      * VM's queue order is not Java's priority order for that shape: `(a|b*?)*` on `"ab"`
+      * matches `"ab"` in the Pike VM and in PCRE/Python, but java's leftmost match is `"a"`.
+      * Callers that promise java parity for `find`/`split`/prefix captures use the CPS
+      * matcher for these programs; full-match verdict and captures stay on the Pike VM
+      * when that is cheaper.
+      */
+    private[internal] lazy val hasGuardedGreedyLoop: Boolean = {
+        var i = 0
+        var hasLoop = false
+        while (i < numInst && !hasLoop) {
+            val op = insts(i).op
+            if (op == InstOp.LOOP || op == InstOp.LOOP_LAZY) hasLoop = true
+            i += 1
+        }
+        hasLoop && ProgAnalysis.loopSafety(this).exists { f =>
+            f.kind == ProgAnalysis.LoopKind.Guarded && insts(f.pc).op == InstOp.LOOP
+        }
+    }
     def numInst: Int = insts.length
 
     /** Dense id per LOOP or LOOP_LAZY instruction, plus the number of loops, computed once

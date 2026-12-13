@@ -377,14 +377,19 @@ class RE2Machine(val prog: Prog) extends Machine {
       * but a MATCH thread is a result at any position; used by the budgeted CPS fallback for
       * prefix searches so assertions keep the original input context.
       */
-    private[internal] def matchesPrefix(input: CharSequence): Boolean = {
+    private[internal] def matchesPrefix(input: CharSequence): Boolean =
+        matchesPrefixWithCaps(input).isDefined
+
+    /** `matchesPrefix` with Oregano-layout capture spans. */
+    private[internal] def matchesPrefixWithCaps(input: CharSequence): Option[Array[Int]] = {
         val savedAnchor = anchorEnd
         anchorEnd = false
         try {
             if (!prog.prefilter.mayStartMatch(input)) {
                 matchcap.indices.foreach(i => matchcap(i) = -1)
-                false
-            } else runMatch(input)
+                None
+            } else if (runMatch(input)) Some(submatches)
+            else None
         } catch {
             case e: Throwable =>
                 q0.clear()

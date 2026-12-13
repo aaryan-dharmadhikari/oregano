@@ -795,13 +795,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **349 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **352 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **141 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **142 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -932,7 +932,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 349 / JS 141 are green.
+JVM 352 / JS 142 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1013,7 +1013,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 349 tests on the JVM, 141 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 352 tests on the JVM, 142 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1122,6 +1122,24 @@ nonzero offset. The budgeted CPS fallback now also hands assertion programs to t
 `linearMatch` uses `RE2Machine.matchesPrefix` for `lookingAt`, and `matchesWithCapsBudget`
 forces a one-step handoff in `LoopLazyTableTests`. The old unbudgeted CPS assertion path is
 gone.
+
+`AnchorLazyParity` adds 108 lazy/assertion patterns over inputs of length 0–6 on
+`{a,b,\n}` plus `\r\n` cases: 118,368 comparisons each for full match, group-0 captures,
+unanchored find and `lookingAt`. The corpus includes Ergo-suggested `.`, class-atom and bounded
+lazy shapes, and newline-sensitive `$`/`\Z`/`\z` cases; no Java disagreement.
+
+A Pike queue-order edge was found while extending the corpus: a greedy loop with a nullable
+body can order its exit after a lower-priority consuming path. `(a*?)*` on `"a"` returned
+`(0,1)` instead of Java/Python's `(0,0)`, and `(a|b*?)*` on `"ab"` returned `"ab"` (Python and
+JavaScript agree with Pike) where java's leftmost match is `"a"`. The latter is a java-vs-PCRE
+semantic divergence, not an engine defect; `Prog.hasGuardedGreedyLoop` identifies the shape via
+`ProgAnalysis.loopSafety`, and `re2FindCaps`, runtime `split`, and `prefixCaps` use the
+Java-priority CPS matcher for it. Full-match verdict and captures remain on the Pike VM.
+`AnchorLazyParity`, `SplitDifferential` and `LoopLazyTableTests` pin the behaviour.
+
+`benchmark/.../LinearFallbackProbe` measures the remaining Pike fallbacks on the catastrophic
+`(a+)+b` / `"a" * n + "c"` shape: prefix captures 0.277/0.394/0.652 ms, split 0.065/0.121/0.296
+ms and find 0.054/0.117/0.293 ms at n=256/1024/4096, linear rather than exponential.
 
 `benchmark/.../BacktrackTrailProbe` compares direct `BacktrackVM.matches` on the current tree
 with the pre-trail `bfe2e9d`, best of 7 after warm-up on the same pinned core. Loop-free

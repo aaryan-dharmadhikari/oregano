@@ -65,7 +65,7 @@ object Regex {
             input.subSequence(caps(0), caps(1)).toString
 
         /** One unanchored Pike VM pass, captures included, or `None` when the program cannot
-          * be lowered (a zero-width assertion) and the CPS matcher has to do it instead.
+          * be lowered, or when java-priority semantics require the CPS matcher instead.
           *
           * `CPSMatcher.findCaps` restarts the matcher at every start position, so on an
           * adversarial pattern the whole search is that many backtracking runs
@@ -76,14 +76,20 @@ object Regex {
         private def capsFind(from: Int, src: CharSequence): Option[Option[Array[Int]]] =
             internal.CPSMatcher.re2FindCaps(prog, src, from)
 
+        /** Captures for the leftmost match at or after `from`; CPS only if the Pike VM cannot
+          * lower the program.
+          */
+        private def findCapsFrom(src: CharSequence, from: Int): Option[Array[Int]] =
+            capsFind(from, src) match {
+                case Some(r) => r
+                case None    => internal.CPSMatcher.findCaps(parsed.pattern, groups, src, from)
+            }
+
         def findPrefixOf(source: CharSequence): Option[String] =
             internal.CPSMatcher.prefixCaps(parsed.pattern, groups, source).map(caps => text(source, caps))
 
         def findFirstIn(source: CharSequence): Option[String] =
-            capsFind(0, source) match {
-                case Some(r) => r.map(caps => text(source, caps))
-                case None    => internal.CPSMatcher.findCaps(parsed.pattern, groups, source, 0).map(caps => text(source, caps))
-            }
+            findCapsFrom(source, 0).map(caps => text(source, caps))
 
         def split(toSplit: CharSequence): Array[String] = {
             // java's rules: no leading empty string when the match starts at 0, trailing
@@ -97,7 +103,7 @@ object Regex {
             var last   = 0
             var pos    = 0
             var any    = false
-            var caps   = internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, 0)
+            var caps   = findCapsFrom(toSplit, 0)
             while (caps.isDefined) {
                 any = true
                 val c = caps.get
@@ -107,8 +113,7 @@ object Regex {
                     result += toSplit.subSequence(last, c(0)).toString
                 last = c(1)
                 pos  = if (c(1) > c(0)) c(1) else c(1) + 1
-                caps = if (pos > len) None
-                       else internal.CPSMatcher.findCaps(parsed.pattern, groups, toSplit, pos)
+                caps = if (pos > len) None else findCapsFrom(toSplit, pos)
             }
             if (!any) Array(toSplit.toString)
             else {
