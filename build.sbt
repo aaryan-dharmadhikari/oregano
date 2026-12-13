@@ -22,6 +22,10 @@ inThisBuild(List(
     tlCiScalafmtCheck := false,
     tlCiHeaderCheck := true,
     githubWorkflowJavaVersions := Seq(Java11, Java17, Java21),
+    // Build pushes to the release/integration branches only. Feature branches get
+    // their CI from the pull_request event, so a PR push does not start two
+    // identical concurrent runs (which used to cancel each other on Native).
+    githubWorkflowTargetBranches := Seq("main", "staging/integration"),
 ))
 
 lazy val root = tlCrossRootProject.aggregate(oregano)
