@@ -1122,3 +1122,10 @@ nonzero offset. The budgeted CPS fallback now also hands assertion programs to t
 `linearMatch` uses `RE2Machine.matchesPrefix` for `lookingAt`, and `matchesWithCapsBudget`
 forces a one-step handoff in `LoopLazyTableTests`. The old unbudgeted CPS assertion path is
 gone.
+
+`benchmark/.../BacktrackTrailProbe` compares direct `BacktrackVM.matches` on the current tree
+with the pre-trail `bfe2e9d`, best of 7 after warm-up on the same pinned core. Loop-free
+`abcdef`, greedy `a*b`, `(a|b)*c`, `(a*?b*?)*?b` and `(a*?|b)*?b` over inputs of 256, 1024 and
+4096 chars all stayed within run-to-run noise (for example lazy at 1024: 0.794 ms before, 0.774
+ms after; greedy at 4096: 0.956 before, 0.988 after). The trail is not a measurable regression
+on these paths; the probe asserts each verdict before timing it.
