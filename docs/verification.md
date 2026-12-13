@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **139 tests, 0 failed**. `NativePlatform` is built by CI on
+  After both fixes the JS suite runs **141 tests, 0 failed**. `NativePlatform` is built by CI on
 every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
 second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
 `(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
@@ -795,13 +795,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **347 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **349 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **139 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **141 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -932,7 +932,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 347 / JS 139 are green.
+JVM 349 / JS 141 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1013,7 +1013,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 347 tests on the JVM, 139 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 349 tests on the JVM, 141 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1118,4 +1118,7 @@ for an instruction the Pike VM cannot lower at all. `LoopLazyTableTests` additio
 adds the `\Z` find (the JS/Native java ports do not accept `\Z`). `find(input, startAt)` now
 seeds start threads in the original input from an absolute offset rather than slicing it, so
 assertions and captures keep their context; `LoopLazyTableTests` pins `^` and `\b` from a
-nonzero offset.
+nonzero offset. The budgeted CPS fallback now also hands assertion programs to the Pike VM:
+`linearMatch` uses `RE2Machine.matchesPrefix` for `lookingAt`, and `matchesWithCapsBudget`
+forces a one-step handoff in `LoopLazyTableTests`. The old unbudgeted CPS assertion path is
+gone.

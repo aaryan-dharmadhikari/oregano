@@ -242,29 +242,13 @@ private[oregano] object CPSMatcher {
         case Pattern.Capture(_, x)                              => 1 + nodeCount(x)
     }
 
-    private def hasEmptyWidth(p: Pattern): Boolean = p match {
-        case Pattern.Emp(_)      => true
-        case Pattern.Lit(_) | Pattern.Class(_) => false
-        case Pattern.Cat(ps)     => ps.exists(hasEmptyWidth)
-        case Pattern.Alt(l, r)   => hasEmptyWidth(l) || hasEmptyWidth(r)
-        case Pattern.Rep0(x, _, _)  => hasEmptyWidth(x)
-        case Pattern.Capture(_, x) => hasEmptyWidth(x)
-    }
-
-    /** The linear engine, as `matches` or as `lookingAt` (which is a full match of a
-      * prefix, so it is one anchored run per candidate end, longest first).
+    /** The linear engine, as `matches` (anchored both ends) or `lookingAt` (anchored at
+      * the start, free at the end).
       */
     private def linearMatch(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
         val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
         if (anchorEnd) RE2Machine(prog).matches(input)
-        else {
-            var end = input.length
-            while (end >= 0) {
-                if (RE2Machine(prog).matches(input.subSequence(0, end))) return true
-                end -= 1
-            }
-            false
-        }
+        else RE2Machine(prog).matchesPrefix(input)
     }
 
     def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
@@ -278,8 +262,7 @@ private[oregano] object CPSMatcher {
         try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
         catch {
             case _: BudgetExceeded =>
-                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd = true)
-                else RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+                RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
         }
 
     /** Budgeted capture search: the Pike VM threads a capture array per thread, so it can
@@ -291,8 +274,7 @@ private[oregano] object CPSMatcher {
         try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
         catch {
             case _: BudgetExceeded =>
-                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd = true)
-                else RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+                RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
         }
     }
 
@@ -341,9 +323,8 @@ private[oregano] object CPSMatcher {
     }
 
     /** Run the CPS matcher under a step budget; hand over to the linear engine when it is
-      * exhausted. Zero-width assertions stay on the CPS path here: the unanchored
-      * `linearMatch` below truncates the input, which would change `^`/`\b` context, so the
-      * Pike VM's new assertion support is used through `BacktrackVM` instead.
+      * exhausted. `linearMatch` uses the Pike VM's anchored (`matches`) or prefix
+      * (`matchesPrefix`) entry point; both evaluate assertions against the original input.
       */
     private def budgeted(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
         // the necessary condition first: without it, a rejected input still costs the full
@@ -351,9 +332,7 @@ private[oregano] object CPSMatcher {
         if (!Prefilter.of(pattern).mayContainMatch(input)) return false
         try makeMatcher(pattern, numGroups, budgetFor(pattern, input.length))(input, 0, anchorEnd).isDefined
         catch {
-            case _: BudgetExceeded =>
-                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd).isDefined
-                else linearMatch(pattern, numGroups, input, anchorEnd)
+            case _: BudgetExceeded => linearMatch(pattern, numGroups, input, anchorEnd)
         }
     }
 

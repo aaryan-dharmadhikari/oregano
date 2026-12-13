@@ -373,6 +373,27 @@ class RE2Machine(val prog: Prog) extends Machine {
                 throw e
         }
 
+    /** `lookingAt`: anchored at the start, free at the end. Same Pike machine as `matches`,
+      * but a MATCH thread is a result at any position; used by the budgeted CPS fallback for
+      * prefix searches so assertions keep the original input context.
+      */
+    private[internal] def matchesPrefix(input: CharSequence): Boolean = {
+        val savedAnchor = anchorEnd
+        anchorEnd = false
+        try {
+            if (!prog.prefilter.mayStartMatch(input)) {
+                matchcap.indices.foreach(i => matchcap(i) = -1)
+                false
+            } else runMatch(input)
+        } catch {
+            case e: Throwable =>
+                q0.clear()
+                q1.clear()
+                matchcap.indices.foreach(i => matchcap(i) = -1)
+                throw e
+        } finally anchorEnd = savedAnchor
+    }
+
     /** The same anchored search, reporting capture spans in Oregano's layout:
       * `[start_0, end_0, start_1, end_1, …]` with `-1` for an unmatched group.
       *

@@ -127,6 +127,42 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
     }
   }
 
+  it should "use the Pike prefix matcher for assertion programs" in {
+    val pp = Pattern.compile("^a*?b")
+    val prefix = ProgramCompiler.compileRegexp(pp.pattern, pp.groupCount)
+    val pm = RE2Machine(prefix)
+    pm.matchesPrefix("aaab") shouldBe true
+    pm.matchesPrefix("baaab") shouldBe true
+    CPSMatcher.findPrefix(pp.pattern, pp.groupCount, "aaab") shouldBe true
+    CPSMatcher.findPrefix(pp.pattern, pp.groupCount, "baaab") shouldBe true
+
+    val cp = Pattern.compile("^a*?c")
+    val cprefix = ProgramCompiler.compileRegexp(cp.pattern, cp.groupCount)
+    val cm = RE2Machine(cprefix)
+    cm.matchesPrefix("aaab") shouldBe false
+    cm.matchesPrefix("baaab") shouldBe false
+    CPSMatcher.findPrefix(cp.pattern, cp.groupCount, "aaab") shouldBe false
+    CPSMatcher.findPrefix(cp.pattern, cp.groupCount, "baaab") shouldBe false
+  }
+
+  it should "hand assertion captures to the Pike VM on the CPS budget path" in {
+    List(
+      ("^(a*?b*?)*?$", "aaabbb"),
+      ("^(a*?|b)*?b$", "aab")
+    ).foreach { case (re, in) =>
+      val pr = Pattern.compile(re)
+      val jm = java.util.regex.Pattern.compile(re).matcher(in)
+      withClue(s"CPS /$re/ on '$in': ") {
+        CPSMatcher.matches(pr.pattern, pr.groupCount, in) shouldBe jm.matches()
+      }
+      withClue(s"forced CPS budget handoff /$re/ on '$in': ") {
+        val caps = CPSMatcher.matchesWithCapsBudget(pr.pattern, pr.groupCount, in, 1L)
+        caps should not be empty
+        (caps.get(0), caps.get(1)) shouldBe ((0, in.length))
+      }
+    }
+  }
+
   it should "keep nested lazy loops in the safety analysis" in {
     val prog = progOf("(a*?b*?)*?b")
     val lazyPcs = (0 until prog.numInst).filter(prog.getInst(_).op == InstOp.LOOP_LAZY)
