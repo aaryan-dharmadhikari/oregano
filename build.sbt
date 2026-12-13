@@ -22,6 +22,10 @@ inThisBuild(List(
     tlCiScalafmtCheck := false,
     tlCiHeaderCheck := true,
     githubWorkflowJavaVersions := Seq(Java11, Java17, Java21),
+    // Build pushes to the release/integration branches only. Feature branches get
+    // their CI from the pull_request event, so a PR push does not start two
+    // identical concurrent runs (which used to cancel each other on Native).
+    githubWorkflowTargetBranches := Seq("main", "staging/integration"),
 ))
 
 lazy val root = tlCrossRootProject.aggregate(oregano)
@@ -47,7 +51,42 @@ lazy val oregano = crossProject(JVMPlatform, JSPlatform, NativePlatform)
         scalacOptions += "-Yexplicit-nulls",
     )
     .jsSettings(
-        libraryDependencies += "org.scala-lang" %% "scala3-library" % scalaVersion.value
+        libraryDependencies += "org.scala-lang" %% "scala3-library" % scalaVersion.value,
+        // Scala.js does not ship OpenJDK's `java.util.regex`; the port it does provide
+        // disagrees with it on edge cases (notably what a group inside a repetition
+        // captures after an iteration that matched empty: OpenJDK keeps (0,0), the port
+        // reports unset). A java-oracle suite run against that port is testing the port,
+        // not Oregano, so those suites are JVM-only. Everything that does not compare
+        // against java is still exercised on JS.
+        Test / unmanagedSources / excludeFilter := {
+            // the suites that compare capture spans against java on empty-iteration edge
+            // cases; `InvariantGenerators` is only a helper and stays
+            val javaOracle = Set(
+                "StagedProgCaptureDifferentialTests.scala",
+                "BackoffsCompletenessProperties.scala",
+                "CaptureSanityProperties.scala",
+                "DeterminismProperties.scala",
+                "RegexPropertyTests.scala"
+            )
+            new sbt.io.SimpleFilter(javaOracle.contains)
+        }
+    )
+    .nativeSettings(
+        // Same reason as the JS block above, and now with evidence: Scala Native's
+        // `java.util.regex` is a port, and it disagrees with OpenJDK exactly where the JS port
+        // does. CI's native leg fails `BackoffsCompletenessProperties` on `(a*)*b` over "ab":
+        // the port says group 1 is (0,1), OpenJDK says (1,1) -- the same as this engine. A
+        // java-oracle suite run against a port tests the port, so those suites stay JVM-only.
+        Test / unmanagedSources / excludeFilter := {
+            val javaOracle = Set(
+                "StagedProgCaptureDifferentialTests.scala",
+                "BackoffsCompletenessProperties.scala",
+                "CaptureSanityProperties.scala",
+                "DeterminismProperties.scala",
+                "RegexPropertyTests.scala"
+            )
+            new sbt.io.SimpleFilter(javaOracle.contains)
+        }
     )
     .jvmSettings(
         // runtime multi-stage programming (scala.quoted.staging) is JVM-only; used only by

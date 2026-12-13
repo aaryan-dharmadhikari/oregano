@@ -45,6 +45,19 @@ private object BacktrackingProgMatcher {
       * fact handle; unknown ops also fall through to "unsafe", since the recursive
       * path is always correct and Backoffs is only an optimisation.
       */
+    /** Both branches of the ALT at `altPc` are a single rune leading to the same
+      * instruction: `(a|b)`, `[ab]`-by-alternation, `(\d|_)`. Width 1 either way.
+      */
+    private def isSingleRuneAlt(prog: Prog, altPc: Int): Boolean = {
+        val alt = prog.getInst(altPc)
+        val l   = prog.getInst(alt.out)
+        val r   = prog.getInst(alt.arg)
+        def single(i: Inst): Boolean =
+            i.op == InstOp.RUNE || i.op == InstOp.RUNE1 ||
+            i.op == InstOp.RUNE_ANY || i.op == InstOp.RUNE_ANY_NOT_NL
+        single(l) && single(r) && l.out == r.out
+    }
+
     private def bodyNeedsRecursivePath(prog: Prog, start: Int, end: Int): Boolean = {
         val seen = scala.collection.mutable.Set.empty[Int]
         def go(pc: Int): Boolean =
@@ -53,6 +66,15 @@ private object BacktrackingProgMatcher {
                 seen += pc
                 val inst = prog.getInst(pc)
                 inst.op match
+                    // A one-character alternation -- both branches a single rune, rejoining
+                    // at the same instruction -- is fixed width (1) and, for disjoint
+                    // branches, unambiguous. Theorem 1 (`docs/backoffs-completeness.md`)
+                    // says exactly that pair is the soundness condition for Backoffs, so
+                    // this can take the fast path instead of the recursive loop the
+                    // conservative rule would give it (which costs a stack frame per
+                    // iteration: `(a|b)*c` overflowed around 8k iterations, see
+                    // docs/verification.md).
+                    case InstOp.ALT if isSingleRuneAlt(prog, pc) => go(prog.getInst(pc).out)
                     case InstOp.ALT | InstOp.LOOP => true
                     // fixed-width, deterministic, single successor: safe to summarise
                     case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY
@@ -63,10 +85,64 @@ private object BacktrackingProgMatcher {
         go(start)
     }
 
+    /** Can this program be searched by the staged backtracker without exponential
+      * blow-up?
+      *
+      * Two shapes make the search exponential, independently:
+      *   1. a LOOP whose body contains another LOOP (`(?:a+)+`, `(a*)*`), and
+      *   2. a LOOP whose body contains an ALT whose branches match different widths
+      *      (`(a|aa)*c`), since each iteration re-partitions the input.
+      * An ALT of disjoint single-character branches (`(a|b)`) is fixed width and costs
+      * nothing to keep: the recursive path over it is linear.
+      *
+      * Everything else is treated as unsafe. This predicate only decides *which engine*
+      * runs, never what the answer is: the linear engine agrees with the backtracker on
+      * every program without a zero-width assertion (that is invariant 1 of
+      * `docs/verification.md`), so delegating is invisible except in the time it takes.
+      */
+    private[internal] def isLinearlySearchable(prog: Prog): Boolean = {
+        // Zero-width assertions are fixed-width and cannot make the staged search exponential.
+        if (prog.hasEmptyWidth) true
+        else if (prog.hasLazyLoop) false // no Backoffs proof for a lazy loop: always delegate
+        else {
+            var pc    = 0
+            var safe  = true
+            while (pc < prog.numInst && safe) {
+                val inst = prog.getInst(pc)
+                if (inst.op == InstOp.LOOP) {
+                    // walk the loop body: nested LOOP or a variable-width ALT is fatal
+                    val seen = scala.collection.mutable.Set.empty[Int]
+                    def body(p: Int): Boolean =
+                        if (p == pc || seen(p)) true
+                        else {
+                            seen += p
+                            prog.getInst(p).op match
+                                case InstOp.LOOP => false
+                                case InstOp.ALT  => isSingleRuneAlt(prog, p)
+                                // `.` inside a loop body can consume the whole rest of the input in
+                                // one iteration, and the staged *search* repeats that at every
+                                // start position: `(.*)*b` cost 28 ms staged against 0.10 ms
+                                // through the runtime engine on the same input
+                                // (docs/find-pathology.md). Matches are unaffected -- only the
+                                // engine that runs changes.
+                                case InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL => false
+                                case InstOp.RUNE | InstOp.RUNE1
+                                   | InstOp.CAPTURE | InstOp.NOP | InstOp.EMPTY_WIDTH => body(prog.getInst(p).out)
+                                case InstOp.MATCH | InstOp.FAIL => true
+                                case _ => false
+                        }
+                    if (!body(inst.out)) safe = false
+                }
+                pc += 1
+            }
+            safe
+        }
+    }
+
     // `k` is the continuation: the staged "rest of the match" invoked when control
     // reaches `end`. Threading it lets an inner loop's exit see the outer context
     // (the bug with nested loops was that exits at a loop boundary just returned `pos`).
-    private def compile(prog: Prog, pc: Int, end: Int, input: Expr[CharSequence], noCaps: Int, pos: Expr[Int], cap: Option[Expr[Array[Int]]], wholeMatch: Boolean, k: Expr[Int] => Expr[Int])(using Quotes): Expr[Int] = {
+    private def compile0(prog: Prog, pc: Int, end: Int, input: Expr[CharSequence], noCaps: Int, pos: Expr[Int], cap: Option[Expr[Array[Int]]], wholeMatch: Boolean, k: Expr[Int] => Expr[Int])(using Quotes): Expr[Int] = {
         if (pc == end) k(pos)
         else {
             val inst = prog.getInst(pc)
@@ -86,6 +162,11 @@ private object BacktrackingProgMatcher {
                         }
                 case InstOp.FAIL => '{ -1 }
 
+                // A NOP is a splice point (counted repetition expands to a chain of them):
+                // zero width, one successor, nothing to record.
+                case InstOp.NOP =>
+                    compile(prog, inst.out, end, input, noCaps, pos, cap, wholeMatch, k)
+
                 case InstOp.ALT =>
                     val leftExpr = compile(prog, inst.out, end, input, noCaps, pos, cap, wholeMatch, k)
                     val rightExpr = compile(prog, inst.arg, end, input, noCaps, pos, cap, wholeMatch, k)
@@ -94,7 +175,7 @@ private object BacktrackingProgMatcher {
                         if lp >= 0 then lp else $rightExpr
                     }
 
-                case InstOp.RUNE | InstOp.RUNE1 =>
+                case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL =>
                     val runeCheck = inst.matchRuneExpr
                     val nextPos = '{ $pos + 1 }
                     val succExpr = compile(prog, inst.out, end, input, noCaps, nextPos, cap, wholeMatch, k)
@@ -194,23 +275,109 @@ private object BacktrackingProgMatcher {
         }
     }
 
-    def genMatcher(prog: Prog)(using Quotes): Expr[CharSequence => Boolean] = '{ (input: CharSequence) =>
-        val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, 0, '{ 0 }, cap = None, wholeMatch = true, k = (p: Expr[Int]) => p)}
-        result == input.length
+    /** How many instructions a single staged matcher may expand into.
+      *
+      * The continuation is threaded by splicing, so an `ALT` duplicates the continuation
+      * into both branches: code size is exponential in the number of alternations along a
+      * path. `(a?){12}b` is 12 nested alternations and expands to gigabytes -- it used to
+      * exhaust the compiler's heap (and, with a NOP fix in place but no guard, did exactly
+      * that). A limit converts an OOM into a diagnostic.
+      */
+    private val MaxStagedNodes = 20000
+
+    private def compile(prog: Prog, pc: Int, end: Int, input: Expr[CharSequence], noCaps: Int,
+                        pos: Expr[Int], cap: Option[Expr[Array[Int]]], wholeMatch: Boolean,
+                        k: Expr[Int] => Expr[Int])(using Quotes): Expr[Int] = {
+        nodeCount += 1
+        if (nodeCount > MaxStagedNodes)
+            throw new StagedTooLarge(
+                s"staged matcher exceeded $MaxStagedNodes instruction expansions " +
+                "(alternations duplicate the continuation)")
+        compile0(prog, pc, end, input, noCaps, pos, cap, wholeMatch, k)
     }
 
-    def genMatcherWithCaps(prog: Prog)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = '{ (input: CharSequence) =>
-        val groups = Array.fill(${Expr(prog.numCap)})(-1)
-        groups(0) = 0
+    private var nodeCount = 0
 
-        val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, prog.numCap, '{ 0 }, cap = Some('groups), wholeMatch = true, k = (p: Expr[Int]) => p)}
+    /** Thrown when a pattern expands to more staged code than `MaxStagedNodes`; the caller
+      * turns it into a runtime matcher rather than a compile error.
+      */
+    final class StagedTooLarge(msg: String) extends Exception(msg)
 
-        if result == input.length then Some(groups) else None
+    def genMatcher(prog: Prog, src: String)(using Quotes): Expr[CharSequence => Boolean] = {
+        nodeCount = 0
+        genMatcher0(prog, src)
     }
 
-    def genPrefixFind(prog: Prog)(using Quotes): Expr[(Int, CharSequence) => Int] = '{ (startPos: Int, input: CharSequence) =>
-        /*val result: Int = */${compile(prog, prog.start, prog.numInst, 'input, 0, 'startPos, cap = None,  wholeMatch = false, k = (p: Expr[Int]) => p)}
-        //result
+    private def genMatcher0(prog: Prog, src: String)(using Quotes): Expr[CharSequence => Boolean] =
+        if (!isLinearlySearchable(prog)) '{
+            // the staged backtracker would be exponential on this program, and a Prog
+            // cannot be spliced into user code (its instructions are package-private), so
+            // delegate to the runtime matcher: BacktrackVM is budgeted and hands over to
+            // RE2Machine.
+            val pf = ${Expr(prog.prefilter)}
+            val rt = oregano.Regex.runtimeEngine(${Expr(src)})
+            (input: CharSequence) =>
+                if (!pf.mayFullMatch(input)) false else rt.matches(input)
+        }
+        else '{
+        val pf = ${Expr(prog.prefilter)}
+        (input: CharSequence) =>
+            if (!pf.mayFullMatch(input)) false
+            else {
+                val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, 0, '{ 0 }, cap = None, wholeMatch = true, k = (p: Expr[Int]) => p)}
+                result == input.length
+            }
+    }
+
+    def genMatcherWithCaps(prog: Prog, src: String)(using Quotes): Expr[CharSequence => Option[Array[Int]]] = {
+        nodeCount = 0
+        genMatcherWithCaps0(prog, src)
+    }
+
+    private def genMatcherWithCaps0(prog: Prog, src: String)(using Quotes): Expr[CharSequence => Option[Array[Int]]] =
+        if (!isLinearlySearchable(prog)) '{
+            val pf = ${Expr(prog.prefilter)}
+            val rt = oregano.Regex.runtimeEngine(${Expr(src)})
+            (input: CharSequence) =>
+                if (!pf.mayFullMatch(input)) None else rt.matchesWithCaps(input)
+        }
+        else '{
+        val pf = ${Expr(prog.prefilter)}
+        (input: CharSequence) =>
+            if (!pf.mayFullMatch(input)) None
+            else {
+                val groups = Array.fill(${Expr(prog.numCap)})(-1)
+                groups(0) = 0
+
+                val result: Int = ${compile(prog, prog.start, prog.numInst, 'input, prog.numCap, '{ 0 }, cap = Some('groups), wholeMatch = true, k = (p: Expr[Int]) => p)}
+
+                if result == input.length then Some(groups) else None
+            }
+    }
+
+    def genPrefixFind(prog: Prog, src: String)(using Quotes): Expr[(Int, CharSequence) => Int] = {
+        nodeCount = 0
+        genPrefixFind0(prog, src)
+    }
+
+    private def genPrefixFind0(prog: Prog, src: String)(using Quotes): Expr[(Int, CharSequence) => Int] =
+        if (!isLinearlySearchable(prog)) '{
+            val pf = ${Expr(prog.prefilter)}
+            val rt = oregano.Regex.runtimeEngine(${Expr(src)})
+            (startPos: Int, input: CharSequence) =>
+                if (startPos == 0 && !pf.mayStartMatch(input)) -1
+                else {
+                    val sub = input.subSequence(startPos, input.length)
+                    val m   = rt.findPrefixOf(sub)
+                    if (m.isDefined) startPos + m.get.length else -1
+                }
+        }
+        else '{
+        val pf = ${Expr(prog.prefilter)}
+        (startPos: Int, input: CharSequence) =>
+            // the prefix/suffix claims are about position 0, so only consult them there
+            if (startPos == 0 && !pf.mayStartMatch(input)) -1
+            else ${compile(prog, prog.start, prog.numInst, 'input, 0, 'startPos, cap = None,  wholeMatch = false, k = (p: Expr[Int]) => p)}
     }
 
     // TODO: what is this for?

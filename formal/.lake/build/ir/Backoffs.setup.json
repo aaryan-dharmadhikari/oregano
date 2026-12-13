@@ -1,0 +1,11 @@
+{"plugins": [],
+ "package": "backoffs",
+ "options": {},
+ "name": "Backoffs",
+ "isModule": false,
+ "importArts":
+ {"Backoffs.Necessity":
+  [["/home/aaryan/oregano-u6/formal/.lake/build/lib/lean/Backoffs/Necessity.olean"]],
+  "Backoffs.Basic":
+  [["/home/aaryan/oregano-u6/formal/.lake/build/lib/lean/Backoffs/Basic.olean"]]},
+ "dynlibs": []}

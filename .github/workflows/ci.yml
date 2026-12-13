@@ -9,9 +9,9 @@ name: Continuous Integration
 
 on:
   pull_request:
-    branches: ['**', '!update/**', '!pr/**']
+    branches: [main, staging/integration]
   push:
-    branches: ['**', '!update/**', '!pr/**']
+    branches: [main, staging/integration]
     tags: [v*]
 
 env:

@@ -1,0 +1,30 @@
+{"synthetic": false,
+ "schemaVersion": "2025-09-10",
+ "outputs":
+ {"o": ["66b7a7eb0b2814f6.olean"],
+  "m": false,
+  "i": "02d341e264f06f95.ilean",
+  "c": "93a84578375fb54a.c"},
+ "log":
+ [{"message":
+   ".> LEAN_PATH=/home/aaryan/oregano-u6/formal/.lake/build/lib/lean /home/aaryan/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean /home/aaryan/oregano-u6/formal/Backoffs/Basic.lean -o /home/aaryan/oregano-u6/formal/.lake/build/lib/lean/Backoffs/Basic.olean -i /home/aaryan/oregano-u6/formal/.lake/build/lib/lean/Backoffs/Basic.ilean -c /home/aaryan/oregano-u6/formal/.lake/build/ir/Backoffs/Basic.c --setup /home/aaryan/oregano-u6/formal/.lake/build/ir/Backoffs/Basic.setup.json --json",
+   "level": "trace"}],
+ "inputs":
+ [["deps",
+   [["backoffs/Backoffs:extraDep",
+     [["@backoffs:extraDep", "00000000000006bb"]]],
+    ["imports", "00000000000006bb"]]],
+  ["libs",
+   [["import dynlibs", "00000000000006bb"],
+    ["package external libraries", "00000000000006bb"],
+    ["module dynlibs", "00000000000006bb"],
+    ["module plugins", "00000000000006bb"]]],
+  ["Lean 4.36.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9",
+   "bd5dd4b1191d6a49"],
+  ["/home/aaryan/oregano-u6/formal/Backoffs/Basic.lean", "bd8370ef04eb2f2b"],
+  ["options", "00000000000006bb"],
+  ["isModule: false", "feefd2a0d3a1847e"],
+  ["Module.name: Backoffs.Basic", "5c88ccee2c2bdc4d"],
+  ["Package.id?: (some backoffs)", "ba3ff19aa9a5f66b"],
+  ["Module.leanArgs: #[]", "00000000000006bb"]],
+ "depHash": "1687719e9fbfebc1"}

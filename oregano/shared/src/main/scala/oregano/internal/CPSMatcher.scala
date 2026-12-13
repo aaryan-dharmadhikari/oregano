@@ -37,7 +37,7 @@ private def dietContains(diet: Diet[Int])(using Quotes): Expr[Int] => Expr[Boole
   * separate implementation against which Prog's behaviour is checked). See
   * docs/backoffs-completeness.md ("CPSMatcher the engine: redundant").
   */
-private object CPSMatcher {
+private[oregano] object CPSMatcher {
     private def compile(p: Pattern, input: Expr[CharSequence], noCaps: Int, pos: Expr[Int], cont: Expr[Int] => Expr[Int], groupsExpr: Option[Expr[Array[Int]]])(using Quotes): Expr[Int] = p match {
         case Pattern.Lit(c) => '{if $pos < $input.length && $input.charAt($pos) == ${Expr(c)} then ${cont('{ $pos + 1 })} else -1}
         case Pattern.Class(diet) =>
@@ -50,7 +50,7 @@ private object CPSMatcher {
             val right = compile(p2, input, noCaps, pos, cont, groupsExpr)
             '{ val lp = $left; if lp >= 0 then lp else $right }
 
-        case Pattern.Rep0(sub, _) => '{
+        case Pattern.Rep0(sub, _, lazyQ) => '{
             def self(p: Int): Int =
                 // Empty-match iteration (next == p): don't recurse (infinite loop) and don't
                 // return -1 (that would unwind the empty iteration's captures). Run the loop
@@ -58,7 +58,17 @@ private object CPSMatcher {
                 // matching java/PCRE last-iteration-wins semantics (see BacktrackingProgMatcher).
                 val step = ${compile(sub, input, noCaps, 'p, (next: Expr[Int]) => '{ if $next != p then self($next) else ${cont(next)} }, groupsExpr)}
                 if step >= 0 then step else ${cont('p)}
-            self($pos)
+            if ${Expr(lazyQ)} then {
+                // Lazy is the same recursion with the exit tried first. When the body matches empty
+                // the exit has already failed, so returning -1 abandons that iteration -- recursing
+                // would not terminate and re-running the exit would repeat a failure.
+                def lazySelf(p: Int): Int = {
+                    val exit = ${cont('p)}
+                    if exit >= 0 then exit
+                    else ${compile(sub, input, noCaps, 'p, (next: Expr[Int]) => '{ if $next != p then lazySelf($next) else -1 }, groupsExpr)}
+                }
+                lazySelf($pos)
+            } else self($pos)
         }
 
         case Pattern.Capture(idx, sub) => groupsExpr match {
@@ -91,6 +101,13 @@ private object CPSMatcher {
                 }
             case _ => compile(sub, input, noCaps, pos, cont, None)
         }
+
+        // NOTE: staged empty-width assertions are not implemented: only the runtime path tests
+        // them (see `EmptyWidth` in BacktrackVM.scala). `BacktrackingProgMatcher`, which is what
+        // the macro emits, still ignores `EMPTY_WIDTH` too.
+        case Pattern.Emp(_) => quotes.reflect.report.errorAndAbort(
+            "zero-width assertions (^ $ \\b \\B \\A \\z \\Z) are not supported by the staged CPS matcher: they are runtime-only"
+        )
     }
 
     def genMatcherPattern(pattern: Pattern)(using Quotes): Expr[CharSequence => Boolean] = '{ (input: CharSequence) =>
@@ -117,18 +134,26 @@ private object CPSMatcher {
     }
 
     // FIXME: this seems to be only used with tests, can the tests just use the staging? perhaps runtime staging?
-    private def makeMatcher(pattern: Pattern, numGroups: Int)(input: CharSequence, anchorEnd: Boolean): Option[Array[Int]] = {
+    private def makeMatcher(pattern: Pattern, numGroups: Int, budget: Long = -1L)(input: CharSequence, startPos: Int, anchorEnd: Boolean): Option[Array[Int]] = {
+        var steps = 0L
+        def spend(): Unit = {
+            if (budget >= 0) {
+                steps += 1
+                if (steps > budget) throw new BudgetExceeded
+            }
+        }
         val inputLen = input.length
         val groups: Array[Int] = Array.fill(numGroups * 2)(-1)
-        groups(0) = 0
+        groups(0) = startPos
 
         val endCont: (Int, Array[Int]) => Int =
             if anchorEnd then (i, _) => if i == inputLen then i else -1
             else (i, _) => if i != -1 then i else -1 // no specific end condition, just return the position
 
         def compile(p: Pattern)(cont: (Int, Array[Int]) => Int): (Int, Array[Int]) => Int = p match {
-            case Pattern.Lit(c)      => (pos, groups) => if pos < inputLen && input.charAt(pos) == c.toChar then cont(pos + 1, groups) else -1
-            case Pattern.Class(diet) => (pos, groups) => if pos < inputLen && diet.contains(input.charAt(pos).toInt) then cont(pos + 1, groups) else -1
+            case Pattern.Lit(c)      => (pos, groups) => { spend(); if pos < inputLen && input.charAt(pos) == c.toChar then cont(pos + 1, groups) else -1 }
+            case Pattern.Class(diet) => (pos, groups) => { spend(); if pos < inputLen && diet.contains(input.charAt(pos).toInt) then cont(pos + 1, groups) else -1 }
+            case Pattern.Emp(code)   => (pos, groups) => { spend(); if EmptyWidth.test(code, input, pos) then cont(pos, groups) else -1 }
             case Pattern.Cat(ps)     => ps.foldRight(cont)((sub, acc) => compile(sub)(acc))
             case Pattern.Alt(l, r) =>
                 val left = compile(l)(cont)
@@ -138,7 +163,7 @@ private object CPSMatcher {
                     if lp >= 0 then lp else right(pos, groups)
                 }
 
-            case Pattern.Rep0(sub, _) =>
+            case Pattern.Rep0(sub, _, lazyQ) =>
                 def loop(pos: Int, groups: Array[Int]): Int = {
                     val step = compile(sub) { (nextPos, _) =>
                         if (nextPos != pos) {
@@ -154,7 +179,15 @@ private object CPSMatcher {
                     if out >= 0 then out else cont(pos, groups)
                 }
 
-                loop
+                def lazyLoop(pos: Int, groups: Array[Int]): Int = {
+                    val exit = cont(pos, groups)
+                    if exit >= 0 then exit
+                    else compile(sub) { (nextPos, _) =>
+                        if (nextPos != pos) lazyLoop(nextPos, groups) else -1
+                    }(pos, groups)
+                }
+
+                if (lazyQ) lazyLoop else loop
 
             case Pattern.Capture(idx, sub) =>
                 val inner = compile(sub) { (endPos, _) =>
@@ -181,7 +214,7 @@ private object CPSMatcher {
         }
 
         val entryFn = compile(pattern)(endCont)
-        val matched = entryFn(0, groups)
+        val matched = entryFn(startPos, groups)
         if (matched >= 0) {
             groups(1) = matched
             Some(groups)
@@ -189,7 +222,140 @@ private object CPSMatcher {
         else None
     }
 
-    def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = makeMatcher(pattern, numGroups)(input, anchorEnd = true)
-    def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, anchorEnd = true).isDefined
-    def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = makeMatcher(pattern, numGroups)(input, anchorEnd = false).isDefined
+    private final class BudgetExceeded extends scala.util.control.ControlThrowable
+
+    /** Steps per call, scaled like `BacktrackVM.budgetFor`: a linear search needs
+      * O(n · pattern) steps, so a flat number is wrong in both directions. The node
+      * count is a stand-in for instruction count -- cheap to compute and monotone in
+      * what it is standing in for.
+      */
+    private def budgetFor(pattern: Pattern, len: Int): Long = {
+        val linear = 8L * (len.toLong + 1L) * (nodeCount(pattern).toLong + 1L)
+        if (linear < 20000L) 20000L else linear
+    }
+
+    private def nodeCount(p: Pattern): Int = p match {
+        case Pattern.Lit(_) | Pattern.Class(_) | Pattern.Emp(_) => 1
+        case Pattern.Cat(ps)                                    => ps.foldLeft(1)((n, q) => n + nodeCount(q))
+        case Pattern.Alt(l, r)                                  => 1 + nodeCount(l) + nodeCount(r)
+        case Pattern.Rep0(x, _, _)                                 => 1 + nodeCount(x)
+        case Pattern.Capture(_, x)                              => 1 + nodeCount(x)
+    }
+
+    /** The linear engine, as `matches` (anchored both ends) or `lookingAt` (anchored at
+      * the start, free at the end).
+      */
+    private def linearMatch(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
+        val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
+        if (anchorEnd) RE2Machine(prog).matches(input)
+        else RE2Machine(prog).matchesPrefix(input)
+    }
+
+    def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
+        if (!Prefilter.of(pattern).mayFullMatch(input)) None
+        else budgetedCaps(pattern, numGroups, input)
+
+    /** Test hook: the same capture search with the budget chosen by the caller, so the
+      * hand-off can be exercised without waiting for a real blow-up.
+      */
+    private[internal] def matchesWithCapsBudget(pattern: Pattern, numGroups: Int, input: CharSequence, budget: Long): Option[Array[Int]] =
+        try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
+        catch {
+            case _: BudgetExceeded =>
+                RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+        }
+
+    /** Budgeted capture search: the Pike VM threads a capture array per thread, so it can
+      * answer this too -- that is what makes the hand-off possible for captures and not
+      * just for verdicts.
+      */
+    private def budgetedCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] = {
+        val budget = budgetFor(pattern, input.length)
+        try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
+        catch {
+            case _: BudgetExceeded =>
+                RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+        }
+    }
+
+    def matches(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
+        budgeted(pattern, numGroups, input, anchorEnd = true)
+
+    /** `Matcher.lookingAt()`: anchored at the start, free at the end — the semantics
+      * behind `findPrefixOf`, exposed so it can be checked on generated programs
+      * rather than only through the compile-time macro.
+      */
+    def findPrefix(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean =
+        if (!Prefilter.of(pattern).mayStartMatch(input)) false
+        else budgeted(pattern, numGroups, input, anchorEnd = false)
+
+    /** `lookingAt` with captures: the match must start at 0, and may end anywhere. One Pike
+      * pass; falls back to CPS only if the program cannot be lowered.
+      */
+    def prefixCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
+        if (!Prefilter.of(pattern).mayStartMatch(input)) None
+        else {
+            val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
+            if (prog.hasGuardedGreedyLoop) makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
+            else
+                try RE2Machine(prog).matchesPrefixWithCaps(input)
+                catch { case _: Throwable => makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false) }
+        }
+
+    /** One unanchored Pike VM pass from `from`, captures included.
+      *
+      * `None` means the program could not be lowered (a zero-width assertion), so the caller
+      * must use the CPS matcher; `Some(None)` means the machine ran and found nothing.
+      * Lives here rather than in `Regex` because `RE2Machine.find` is `private[internal]`.
+      */
+    private[oregano] def re2FindCaps(prog: Prog, input: CharSequence, from: Int): Option[Option[Array[Int]]] =
+        if (from > input.length) Some(None)
+        else if (prog.hasGuardedGreedyLoop) None
+        else
+            try {
+                val m = RE2Machine(prog)
+                if (!m.find(input, from)) Some(None)
+                else Some(Some(m.submatches))
+            }
+            catch { case _: Throwable => None }
+
+    /** `find` with captures: the leftmost match starting at or after `from`, ending anywhere. */
+    def findCaps(pattern: Pattern, numGroups: Int, input: CharSequence, from: Int): Option[Array[Int]] = {
+        val len = input.length
+        var pos = from
+        while (pos <= len) {
+            val r = makeMatcher(pattern, numGroups)(input, pos, anchorEnd = false)
+            if (r.isDefined) return r
+            pos += 1
+        }
+        None
+    }
+
+    /** Run the CPS matcher under a step budget; hand over to the linear engine when it is
+      * exhausted. `linearMatch` uses the Pike VM's anchored (`matches`) or prefix
+      * (`matchesPrefix`) entry point; both evaluate assertions against the original input.
+      */
+    private def budgeted(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
+        // the necessary condition first: without it, a rejected input still costs the full
+        // step budget before the linear engine confirms what the filter already knew
+        if (!Prefilter.of(pattern).mayContainMatch(input)) return false
+        try makeMatcher(pattern, numGroups, budgetFor(pattern, input.length))(input, 0, anchorEnd).isDefined
+        catch {
+            case _: BudgetExceeded => linearMatch(pattern, numGroups, input, anchorEnd)
+        }
+    }
+
+    /** `Matcher.find()`: the leftmost match anywhere, i.e. try every start position in turn. */
+    def find(pattern: Pattern, numGroups: Int, input: CharSequence): Boolean = {
+        // the same necessary condition, at the cheapest level: the input must at least be
+        // long enough and contain the required literals, or no start position can work
+        if (!Prefilter.of(pattern).mayContainMatch(input)) return false
+        val len = input.length
+        var start = 0
+        while (start <= len) {
+            if (makeMatcher(pattern, numGroups)(input, start, anchorEnd = false).isDefined) return true
+            start += 1
+        }
+        false
+    }
 }

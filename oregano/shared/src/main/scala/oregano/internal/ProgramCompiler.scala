@@ -24,7 +24,7 @@ class ProgramCompiler {
         val f = compile(re)
         progBuilder.patch(f.out, newInst(InstOp.MATCH).i)
         progBuilder.setStart(f.i)
-        progBuilder.toProg
+        progBuilder.toProg.copy(prefilter = Prefilter.of(re))
     }
 
     private def newInst(op: InstOp): Frag = {
@@ -67,19 +67,19 @@ class ProgramCompiler {
         }
     }
 
+    /** An unbounded loop. Greedy (`LOOP`) and lazy (`LOOP_LAZY`) produce the *same* instruction
+      * layout -- `out` is the body, `arg` is the exit hole -- and differ only in which of the two
+      * the engines try first. Keeping one layout is what lets every existing loop analysis
+      * (`isLinearlySearchable`, `bodyNeedsRecursivePath`, the staged codegen) read the body and the
+      * exit without knowing about laziness, and it is why the old `nongreedy` branch, which swapped
+      * the fields instead, was a trap rather than a shortcut.
+      */
     private def star(f1: Frag, nongreedy: Boolean): Frag = {
-        val f = newInst(InstOp.LOOP)
+        val f = newInst(if (nongreedy) InstOp.LOOP_LAZY else InstOp.LOOP)
         val i = progBuilder.getInst(f.i)
-        if (nongreedy) {
-            i.arg = f1.i
-            progBuilder.patch(f1.out, f.i)
-            Frag(f.i, f.i << 1)
-        }
-        else {
-            i.out = f1.i
-            progBuilder.patch(f1.out, f.i)
-            Frag(f.i, (f.i << 1) | 1)
-        }
+        i.out = f1.i
+        progBuilder.patch(f1.out, f.i)
+        Frag(f.i, (f.i << 1) | 1)
     }
 
   /* Below blindly reimplemented, perhaps useful for reference but currently unused. */
@@ -98,11 +98,13 @@ class ProgramCompiler {
   // private def plus(f1: Frag, nongreedy: Boolean): Frag =
   //   Frag(f1.i, star(f1, nongreedy).out)
 
-//   private def empty(op: Int): Frag = {
-//     val f = newInst(InstOp.EMPTY_WIDTH)
-//     prog.getInst(f.i).arg = op
-//     Frag(f.i, f.i << 1)
-//   }
+  // zero-width assertion: `arg` carries the `Pattern.Emp` code, which the engines test against
+  // the input at the current position (see `EmptyWidth` in BacktrackVM.scala).
+    private def empty(op: Int): Frag = {
+        val f = newInst(InstOp.EMPTY_WIDTH)
+        progBuilder.getInst(f.i).arg = op
+        Frag(f.i, f.i << 1)
+    }
 
     private def rune(r: Int, flags: Int): Frag = rune(Array(r), flags)
 
@@ -120,7 +122,7 @@ class ProgramCompiler {
         inst.op =
             //   if ((flags & RE2.FOLD_CASE) == 0 && runes.length == 1) InstOp.RUNE1 else
             if (runes.length == 1) InstOp.RUNE1
-            else if (runes.sameElements(Array(0, '\n' - 1, '\n' + 1, Utils.MAX_RUNE))) InstOp.RUNE_ANY_NOT_NL
+            else if (runes.sameElements(Pattern.javaDotRunes)) InstOp.RUNE_ANY_NOT_NL
             else if (runes.sameElements(Array(0, Utils.MAX_RUNE))) InstOp.RUNE_ANY
             else InstOp.RUNE
 
@@ -132,6 +134,7 @@ class ProgramCompiler {
 
     private def compile(re: Pattern): Frag = re match {
         case Pattern.Lit(c) => rune(c, 0)
+        case Pattern.Emp(code) => empty(code)
         case Pattern.Class(diet) =>
             // val runes = diet.toList.sorted
             val runes = Utils.dietToRanges(diet)
@@ -149,9 +152,9 @@ class ProgramCompiler {
         case Pattern.Cat(Nil) => nop()
         case Pattern.Cat(patterns) =>  patterns.map(compile).reduce(cat)
         case Pattern.Alt(left, right) => alt(compile(left), compile(right))
-        case Pattern.Rep0(pat, _) =>
+        case Pattern.Rep0(pat, _, lazyQ) =>
             val f = compile(pat)
-            star(f, false)
+            star(f, lazyQ)
 
         // case Pattern.Capture(idx, pat) => compile(pat)
         case Pattern.Capture(idx, pat) =>

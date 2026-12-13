@@ -24,11 +24,24 @@ class EngineStackRobustnessTests extends AnyFlatSpec {
   private val prog = stagedProg("a*")
   private val cps  = stagedCPS("a*")
 
+  /** A stack overflow is platform-specific: the JVM throws `StackOverflowError`, Scala.js
+    * throws `JavaScriptException` wrapping a `RangeError: Maximum call stack size exc-
+    * eeded`. Treating only the JVM form as an overflow made this suite fail on Scala.js
+    * for a reason that had nothing to do with stack depth.
+    */
+  private def isStackOverflow(t: Throwable): Boolean = t match {
+    case _: StackOverflowError => true
+    case _ =>
+      val msg = Option(t.getMessage).getOrElse("") + " " +
+                Option(t.getCause).flatMap(c => Option(c.getMessage)).getOrElse("")
+      msg.contains("call stack") || msg.contains("stack size") || msg.contains("StackOverflow")
+  }
+
   /** true iff `m` returns (any result) without blowing the stack on "a"*n. */
   private def survives(m: CharSequence => Boolean, n: Int): Boolean = {
     val input = "a" * n
     try { m(input); true }
-    catch { case _: StackOverflowError => false }
+    catch { case t: Throwable if isStackOverflow(t) => false }
   }
 
   it should "let Prog (Backoffs, tailrec) match an input far past CPS's stack limit" in {
@@ -52,5 +65,19 @@ class EngineStackRobustnessTests extends AnyFlatSpec {
     val n = 1_000_000
     withClue("Prog must match \"a\"*1e6: ") { survives(prog, n) shouldBe true }
     withClue("CPS is expected to overflow on \"a\"*1e6: ") { survives(cps, n) shouldBe false }
+  }
+
+  it should "match a long one-character alternation loop without recursion" in {
+    // `(a|b)*c` used to take the recursive continuation path -- a stack frame per
+    // iteration -- and overflowed around 8k iterations (docs/verification.md). A
+    // single-rune alternation is fixed width and unambiguous, which is exactly the
+    // Backoffs soundness condition (Theorem 1), so it now takes the iterative scan.
+    val m = StagedMatchers.stagedProg("(a|b)*c")
+    val n = 16384
+    val in = "ab" * (n / 2) + "c"
+    withClue(s"(a|b)*c on $n characters: ") {
+      survives(m, n) shouldBe true
+      m(in) shouldBe true
+    }
   }
 }
