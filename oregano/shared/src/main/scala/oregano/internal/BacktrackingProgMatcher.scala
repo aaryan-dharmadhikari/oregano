@@ -175,7 +175,7 @@ private object BacktrackingProgMatcher {
                         if lp >= 0 then lp else $rightExpr
                     }
 
-                case InstOp.RUNE | InstOp.RUNE1 =>
+                case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL =>
                     val runeCheck = inst.matchRuneExpr
                     val nextPos = '{ $pos + 1 }
                     val succExpr = compile(prog, inst.out, end, input, noCaps, nextPos, cap, wholeMatch, k)

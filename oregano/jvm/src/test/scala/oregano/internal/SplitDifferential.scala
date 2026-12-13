@@ -122,6 +122,29 @@ class SplitDifferential extends AnyFlatSpec with Matchers {
     assert(n > 150, s"only $n comparisons ran")
   }
 
+  it should "agree with java on dot separators and line terminators" in {
+    val dotCorpus = List(".", ".*?", ".+", "a.", "a.*?", "[^\\n]", "[\\s\\S]")
+    val terminators = List('\n', '\r', 0x85.toChar, 0x2028.toChar, 0x2029.toChar)
+    val dotInputs = List("", "a", "ab", "a\nb") ++
+        terminators.flatMap(c => List(c.toString, s"a${c}b"))
+    var n = 0
+    dotCorpus.foreach { re =>
+      dotInputs.foreach { in =>
+        withClue(s"split(/$re/) on '$in': ") {
+          Regex.runtimeEngine(re).split(in).toList shouldBe javaSplit(re, in, 0)
+        }
+        n += 1
+      }
+    }
+    info(s"$n dot/line-terminator splits agreed with java")
+    assert(n >= 90, s"only $n comparisons ran")
+    for (in <- dotInputs) {
+      withClue(s"staged split(/./) on '$in': ") {
+        ".".regex.split(in).toList shouldBe javaSplit(".", in, 0)
+      }
+    }
+  }
+
   it should "keep the documented edge cases" in {
     "a*".regex.split("").toList shouldBe List("")
     "a*".regex.split("aaa").toList shouldBe List() // every split is empty: java drops them all

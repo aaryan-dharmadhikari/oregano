@@ -795,7 +795,7 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **353 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **354 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
@@ -932,7 +932,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 353 / JS 143 are green.
+JVM 354 / JS 143 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1013,7 +1013,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 353 tests on the JVM, 143 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 354 tests on the JVM, 143 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1146,6 +1146,9 @@ LS and PS, `ProgramCompiler` recognises that exact range set as `RUNE_ANY_NOT_NL
 step rejects EOF (`rune == -1`) for every consuming opcode. Explicit `[^\n]` stays a generic
 class and keeps its old meaning. `JavaParityMatrixTests` now has only the possessive `a*+`
 family in `knownDivergences`; the previous `dot .` divergence is gone.
+`SplitDifferential` also checks 98 dot/line-terminator splits, including the staged `.` path.
+The staged backtracking matcher had rejected the `RUNE_ANY_NOT_NL` opcode, so `.regex` did not
+compile; it now accepts every rune opcode and staged dot matches Java.
 
 `benchmark/.../BacktrackTrailProbe` compares direct `BacktrackVM.matches` on the current tree
 with the pre-trail `bfe2e9d`, best of 7 after warm-up on the same pinned core. Loop-free
