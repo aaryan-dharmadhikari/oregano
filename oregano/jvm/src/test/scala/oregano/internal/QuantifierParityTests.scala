@@ -92,8 +92,10 @@ class QuantifierParityTests extends AnyFlatSpec {
     for (re <- Seq("a{2", "a{2 ", "a{2b}", "a{1,3,5}", "a{2,1}", "a{3,2}", "a{2,-3}", "a{65536}", "a{70000}")) {
       withClue(re) { regex.parse(re) shouldBe a[Failure[?]] }
     }
-    // lazy counted forms are not in this unit: reject rather than mis-read `a{2,3}?` as `(a{2,3})?`
-    regex.parse("a{2,3}?") shouldBe a[Failure[?]]
+    // lazy counted forms parse as a `Lazy` wrapper around the counted repetition -- never as the
+    // greedy `(a{2,3})?`, which would accept "a" (LazyParity checks the semantics against java)
+    regex.parse("a{2,3}?").map(_.toString) shouldBe
+      Success("Cat(List(Lazy(Between(Lit(97),2,3))))")
   }
 
   // ── 2. differential against java.util.regex ──

@@ -94,7 +94,7 @@ class FindCaptureDifferential extends AnyFlatSpec {
         walk(inner, inRep)
       case Pattern.Cat(ps)        => ps.foreach(walk(_, inRep))
       case Pattern.Alt(l, r)      => walk(l, inRep); walk(r, inRep)
-      case Pattern.Rep0(inner, _) => walk(inner, true)
+      case Pattern.Rep0(inner, _, _) => walk(inner, true)
       case _                      => ()
     }
     walk(p, false)

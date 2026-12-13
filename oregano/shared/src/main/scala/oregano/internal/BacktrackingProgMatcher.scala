@@ -101,7 +101,9 @@ private object BacktrackingProgMatcher {
       * `docs/verification.md`), so delegating is invisible except in the time it takes.
       */
     private[internal] def isLinearlySearchable(prog: Prog): Boolean = {
-        if (prog.hasEmptyWidth) true // RE2Machine cannot lower assertions, so do not delegate
+        // Zero-width assertions are fixed-width and cannot make the staged search exponential.
+        if (prog.hasEmptyWidth) true
+        else if (prog.hasLazyLoop) false // no Backoffs proof for a lazy loop: always delegate
         else {
             var pc    = 0
             var safe  = true
@@ -173,7 +175,7 @@ private object BacktrackingProgMatcher {
                         if lp >= 0 then lp else $rightExpr
                     }
 
-                case InstOp.RUNE | InstOp.RUNE1 =>
+                case InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL =>
                     val runeCheck = inst.matchRuneExpr
                     val nextPos = '{ $pos + 1 }
                     val succExpr = compile(prog, inst.out, end, input, noCaps, nextPos, cap, wholeMatch, k)

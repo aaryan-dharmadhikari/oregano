@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **127 tests, 0 failed**. `NativePlatform` is built by CI on
+  After both fixes the JS suite runs **143 tests, 0 failed**. `NativePlatform` is built by CI on
 every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
 second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
 `(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
@@ -84,11 +84,10 @@ BacktrackVM.matches(prog, s)
   == java.util.regex.Pattern.matches(re, s)          for every (re, s)
 ```
 
-`RE2Machine` agrees with java on the whole generated domain **except** for programs
-containing a zero-width assertion, which it cannot lower and refuses loudly
-(`bad inst: EMPTY_WIDTH`, §1.3). That is the only carve-out, and it is by name rather
-than by syntax: an earlier version of this document narrowed the claim to
-alternation-free patterns, which was false (`b*(([b][a]))*` on `"ba"`) and withdrawn.
+`RE2Machine` now evaluates the zero-width assertions in its epsilon closure as well, so it
+agrees with java on the whole generated domain, including the assertion programs that used to
+be its one carve-out. The earlier refusal is retained only as a defensive path for a genuinely
+unsupported instruction.
 The engine had a queue-cut defect — §1.1 — which is now fixed and held by a green
 check over the generated domain (§1.1: 891 cases in the recorded run; the exact split
 depends on how many draws contain an assertion, so the test prints it rather than
@@ -174,10 +173,9 @@ parse failure). Among the accepted patterns `.` occurs 182 times, a class 1,268
 (negated 254), `|` 527, a capturing group 771, a counted repetition 797, `\Q…\E` 520,
 `\p{…}` 106, and a zero-width assertion 549.
 
-**Exclusions.** Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are outside the
-domain: Oregano has no laziness, and the parser now *rejects* them rather than
-reading them as the greedy `(a*)?`, because that reading accepts more strings than
-java's lazy form (`a+?b` would match `"b"`, which java rejects). Lookaround,
+**Exclusions.** Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are outside this
+generator's domain because the generator predates their implementation; they are
+covered separately in §9.10. Lookaround,
 backreferences and named groups have no production at all, so they cannot reach an
 engine through the string API. `&&` class intersection is supported by the parser
 but not generated; `\p{IsGreek}`-style Unicode properties and the
@@ -536,13 +534,10 @@ both engines, with capture spans compared to java. 403 cases per engine, all agr
 classes, so `ParserDifferential` asks it directly: a corpus of ~60 patterns covering literals,
 escapes, classes, groups, alternation, nesting, quantifiers, anchors and the malformed forms a
 parser must reject — checked in both directions, because a parser that accepts too much
-silently changes what a pattern means. Two divergences came out, both pinned with a set that
-fails loudly if the pin rots:
+silently changes what a pattern means. Lazy quantifiers are now implemented and checked
+separately in §9.10. One divergence came out, pinned with a set that fails loudly if the pin
+rots:
 
-- **Oregano rejects lazy quantifiers.** `a*?`, `a+?`, `a??`, `a{2,3}?` are java 8+ syntax and
-  Oregano's parser rejects the `?` after a quantifier. Laziness changes the order in which the
-  backtracker and the Pike VM try alternatives, so it is a different exploration rather than a
-  patch — a feature gap, deliberately not half-implemented.
 - **Oregano accepts two patterns java rejects.** `a**` (java: a quantifier cannot follow a
   quantifier) and `[a-\d]` (java: a range endpoint cannot be a class escape). Both need a
   change in how postfix operators and class ranges compose.
@@ -577,19 +572,19 @@ the ones where leftmost-*first* and leftmost-*longest* disagree -- `(ab|a)+c`, `
 because a Pike VM that seeds start threads in the wrong order passes every "found something"
 test and still reports a match java would not. All green on the first run.
 
-**Capture hand-off, and its one hole.** `matchesWithCaps` is budgeted as well: `RE2Machine` already
+**Capture hand-off.** `matchesWithCaps` is budgeted as well: `RE2Machine` already
 threaded a capture array per Pike-VM thread, so `matchesWithCaps` is the verdict search with
 the spans kept. `CaptureFallbackTests` forces the hand-off with a one-step budget and
 compares the spans to `java.util.regex` exactly on six patterns, plus asserts that forcing
 the hand-off never changes the answer.
 
-The hole is structural, not measured: a program containing a zero-width assertion cannot be
-lowered to the Pike VM, so that path runs the CPS matcher with no budget. `CapsBudgetProbe`
-says how much that costs today — `(a?){12}b`, `(a|a?)+c` and `(?:a+)+b` on
-`lit + "a"*n + "z"` are 0.08–1.9 ms flat at n = 16…32, and the assertion witness
-`(\b|a{0,3})+b` is 0.06–0.14 ms flat to n = 96. So the budget is missing where the argument
-needs it, and no witness has yet been found that makes it visible; that is a weaker claim
-than "unbudgeted and therefore unsafe", and it is the one the evidence supports.
+The structural hole this section originally recorded is now closed. `RE2Machine` evaluates
+`EMPTY_WIDTH` in its epsilon closure, so programs containing zero-width assertions use the
+same bounded hand-off (§9.13). The remaining unbudgeted defensive path is only for an
+instruction the Pike VM cannot lower at all. `CapsBudgetProbe` still says what the old path
+cost: `(a?){12}b`, `(a|a?)+c` and `(?:a+)+b` on `lit + "a"*n + "z"` were 0.08–1.9 ms flat
+at n = 16…32; the assertion witness `(\b|a{0,3})+b` was 0.06–0.14 ms flat to n = 96. Those
+measurements are historical, not a description of the current assertion path.
 
 **Staged ReDoS.** The staged matcher inlines the backtracker, so the runtime step budgets
 did not reach it: `"(?:a+)+b".regex` grew 2.2 → 31.6 ms over n = 12…22 on inputs that
@@ -636,8 +631,9 @@ characters *after* the filter passes, where `RE2Machine` stays linear on both. T
 now a budgeted fallback — `BacktrackVM` and `CPSMatcher` run under an
 `8 × n × program-size` step budget and hand the program to the linear engine when it is
 exhausted — so both are flat at ~0.8 ms
-and no pattern in the bench corpus is superlinear. Programs with a zero-width assertion
-cannot fall back (`RE2Machine` cannot lower `EMPTY_WIDTH`) and remain unbounded. It is not a
+and no pattern in the bench corpus is superlinear. Zero-width assertions are lowered by
+`RE2Machine` too, so those programs can use the same bounded fallback; only a genuinely
+unsupported instruction would leave the backtracker unbounded. It is not a
 Boyer–Moore search and has no first-character bitmap. Full analysis and the next steps
 are in `docs/prefilters.md`.
 
@@ -799,13 +795,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **326 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **354 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **127 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **143 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -846,20 +842,15 @@ this verification effort:
   here. Surrogate pairs, `Pattern`'s
   `AllSet = [0, 0x1ffff]`, case folding (explicitly TODO in `Inst.matchRune`) and
   code points above the BMP are untested here.
-- **Zero-width assertions beyond `BacktrackVM` and `CPSMatcher`.** The parser now
-  implements `^ $ \b \B \A \z \Z` and those two engines evaluate them. `RE2Machine`
-  cannot lower them — it throws `bad inst: EMPTY_WIDTH` at match time — and the macro's
-  codegen refuses to expand a program containing one (`Unsupported op: EMPTY_WIDTH`, a
-  compile-time abort), so an anchored pattern through `"re".regex` does not compile
-  rather than matching without the assertion. Neither of those is verified here: the
-  suites check only the two engines that implement the assertions, and the
-  `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
+- **Zero-width assertions in the macro.** The parser implements `^ $ \b \B \A \z \Z`, and
+  `BacktrackVM`, `CPSMatcher` and `RE2Machine` evaluate them. The macro's codegen still refuses
+  to expand a program containing one (`Unsupported op: EMPTY_WIDTH`, a compile-time abort), so
+  an anchored pattern through `"re".regex` does not compile rather than matching without the
+  assertion. The macro path is not verified here: the suites check the engines that implement
+  the assertions; the `MULTILINE`/`DOTALL` flag machinery around them is not implemented at all.
 - **Backreferences, lookaround, atomic groups, possessive quantifiers.** Same:
-  absent from the front end. **Lazy quantifiers** (`a*?`, `a+?`, `a??`, `a{2,3}?`) are
-  *rejected*, where java accepts them since 8: laziness reorders which alternative the
-  backtracker and the Pike VM try first, so it is a gap in the engines, not a parser flag.
-  Two shapes java rejects are accepted here (`a**`, `[a-\d]`). All six cases are pinned in
-  `ParserDifferential`, which fails if a pin stops being accurate.
+  absent from the front end. Lazy quantifiers are **implemented** (§9.10); two shapes java
+  rejects are still accepted here (`a**`, `[a-\d]`), pinned in `ParserDifferential`.
 - **Thread-safety / concurrency.** See invariant 3.
 - **Performance in general.** Only invariant 4 makes a performance claim, and only for
   the linear engine's *work* on six patterns — not for time, allocation or throughput.
@@ -941,7 +932,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 326 / JS 127 are green.
+JVM 354 / JS 143 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -952,16 +943,25 @@ winning start position and the capture array have to agree with each other. `Fin
 does, over ten patterns and every string of length 0-4 on `{a,b}`, on both engines: **179
 comparisons agreed with java**. Groups inside a repetition are skipped for the reason in §9.6.
 
-### 9.6 `split`: 434 comparisons, and the rules they pin
+### 9.6 `split`: runtime, staged and lazy separators, and the rules they pin
 
 `split` was wrong three times during integration -- trailing empties, the empty input, the limit
 argument -- and each time it was fixed against the example that exposed it. `SplitDifferential`
-compares fourteen separators against every string of length 0-4 over `{a,b}` (**434** cases, plus
-186 on the staged path), including the three that a naive implementation gets wrong:
+compares the separators against every string of length 0-4 over `{a,b}` (**403** runtime cases over
+the 13 patterns Oregano's parser accepts, plus 186 on the staged path), including the three that a
+naive implementation gets wrong:
 
 - a zero-width match at the start never yields a leading empty string (`"\b"`, `"^"`);
 - with the default limit, trailing empties are removed, but a single empty string stays `[""]`;
 - when every piece is empty, the result is the empty array, not one empty string.
+
+The runtime path is `Regex.runtimeEngine`; `Regex.runtime` is `scala.util.matching.Regex` and would
+have tested the JDK, not Oregano. The empty pattern is the one parser exclusion. Lazy separators add
+**465** runtime cases and 186 staged cases.
+
+That last group found a real bug: `runtimeEngine.split("")` dropped the only empty field when the
+separator matched empty at 0, returning `[]` where java returns `[""]`. The macro already had the
+empty-input special case; the runtime engine now does too.
 
 All agree with java. The API has no `split(CharSequence, Int)`, so java's other limit rules are not
 observable here; that is stated in the suite rather than left as a gap in the corpus.
@@ -1013,14 +1013,146 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 323 tests on the JVM, 127 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 354 tests on the JVM, 143 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
-1. **Lazy quantifiers.** The largest gap against java; `docs/lazy-quantifiers.md` scopes it file by
-   file, including the four suites to write first. It is a two-pass change, not a patch.
+1. ~~**Lazy quantifiers.**~~ Done (§9.10): `Regex.Lazy`, `Pattern.Rep0.lazyQ`, `LOOP_LAZY`, and
+   `LazyParity`'s 1260 runtime + 315 staged comparisons, 1260 prefixes and 1260 full-match capture sets, plus `LazyModelCases`' 61,209 model-suggested
+   cases. `docs/lazy-quantifiers.md` keeps the design record.
 2. **`matchesWithCaps` when the linear engine cannot report spans.** §4b's budgeted fallback covers
    matching, not this one call; the measurement is in `CapsBudgetProbe` and the wording in §4b is
    still the honest "unbounded in exactly one case".
 3. **Backreferences, lookaround, atomic and possessive groups.** Absent from the front end. Lazy
    quantifiers are in front of these because they need no new matching power, only a different order.
+
+### 9.10 Lazy quantifiers: 1260 runtime, 315 staged, prefixes and full captures
+
+`a*?`, `a+?`, `a??`, `a{2,3}?` are implemented rather than rejected (`docs/lazy-quantifiers.md`).
+Four things made it less mechanical than it looks:
+
+- **Laziness is queue order, not a different program.** `LOOP_LAZY` keeps `LOOP`'s convention
+  (`out` = body, `arg` = exit); only which one the engine tries first changes. `ProgramCompiler`
+  had a `nongreedy` branch that swapped the fields instead, which would have made
+  `isLinearlySearchable`, `bodyNeedsRecursivePath` and the staged codegen all read the exit as the
+  body. Both branches now emit the same layout.
+- **Not every lazy form is a loop.** `x??` and every optional copy of `x{n,m}?` are exit-first
+  `Alt`s, which the staged codegen already orders correctly; only `x*?`, `x+?` and `x{n,}?` need
+  the opcode. Refusing all laziness on the fast path would have been needless delegation, and the
+  first version of the predicate test asserted exactly that mistake.
+- **The empty-body guard is the same guard.** `loopEntry(id) == pos` already meant "the body ran
+  here and consumed nothing"; a lazy loop only changes which branch is the alternative.
+- **Verdicts prove nothing.** `a*?` and `a*` both *match* `"aaa"`, and `a*?b` finds `(0,4)` on
+  `"aaab"` exactly as `a*b` does, because laziness does not move the start position. `LazyParity`
+  therefore compares find extents and capture spans, not just `matches`, over every input of
+  length 0-5 for twenty patterns, on both engines and on five staged patterns. It also compares
+  `findPrefixOf` and `matchesWithCaps` over the same corpus (1260 comparisons each); those use the
+  runtime engine explicitly, because `Regex.runtime` is the JDK-backed fallback.
+
+### 9.11 A large counted repetition could not be lowered, and the fallback hung
+
+`a{0,2000}b` is expanded by `PatternBuilder` into 6000 instructions: a chain of ALTs and NOPs.
+`RE2Machine.add` wrote its epsilon closure recursively, and that chain overflowed the JVM stack.
+`re2FindCaps` caught the `Throwable` and returned "could not lower", so `Regex.runtimeEngine` fell
+back to `CPSMatcher`, which starts a fresh matcher at each position. On `"a"*256 + "b"` the call did
+not finish in 90 s. The same failure exists for the **greedy** `a{0,2000}b`; it is not a lazy bug.
+
+`add` is now iterative above 512 instructions (`IterativeAddTests` proves those programs take that
+branch by checking `prog.numInst > 512`). The recursive form is retained below the threshold,
+where it measured slightly faster, with the same traversal order, queue order and capture
+save/restore; `IterativeAddParity` compares 304 large-pattern cases against java, including the
+capture that wraps the whole repetition, and `RepLoweringProbe` confirms both `a{0,2000}b` and
+`a{0,2000}?b` now lower and return the right extent.
+
+The remaining cost is explicit rather than hidden: `a{0,2000}?b` takes 20-170 ms in the Pike VM on
+inputs of 256-4096 a's, because 6000 states per position are visited. The `X.regex` column in
+`LazyPerfProbe` is the JDK fallback for a pattern the macro refuses to stage, not an Oregano fast
+path.
+
+### 9.12 What the model-suggested lazy corpus found
+
+Kimi, Ergo and Hy4 were each asked for patterns most likely to expose a lazy implementation bug;
+their union was 58 patterns, of which Oregano can parse 56 (the two empty-alternative forms are a
+pre-existing parser limitation). `LazyModelCases` runs each on every input of length 0-6 over
+`{a,b,c}`, plus the exact cases the models proposed: **61,209 comparisons with no disagreement** on
+verdict, `find` extent and every capture span the oracle can be trusted with.
+
+One case needed the oracle rule rather than an engine change: `(a*?){2}b` on `"ab"` gives group 1
+as `(0,1)` in Oregano, PCRE, Perl, Ruby, Python and JavaScript, but java gives `(1,1)`. It is the
+same repeated-capture case as §9.7, except the counted repetition is expanded into copies, so the
+nested-in-`Rep0` check cannot see it. `LazyModelCases` therefore compares group 0 only for any
+pattern containing `{`, and keeps the finding here rather than "fixing" the engine toward an
+outlier.
+
+### 9.13 The loop table gave every lazy loop the same id
+
+`Prog.loopTable` assigned ids only to `InstOp.LOOP`. Lazy loops compiled to `LOOP_LAZY` were
+therefore left with id 0 -- all of them, in every program. `BacktrackVM.run` keeps one
+`loopEntry(id)` per loop to detect a body that matched empty at the current position, so an inner
+lazy loop's entry made an outer lazy loop at that same position take its exit. For
+`(a*?b*?)*?b` on `"aaabbb"` the backtracker returned false while java, the Pike VM and the CPS
+matcher all accepted the full match.
+
+The table now counts `LOOP` and `LOOP_LAZY`, and `ProgAnalysis` treats a lazy loop as the same
+two-edge CFG node for `loopSafety` / `successors`. `LoopLazyTableTests` pins the distinct ids and
+the three engines' verdicts on the witness; `LazyModelCases` now drives `Regex.runtimeEngine`
+rather than the JDK-backed `Regex.runtime`, and its 61,209 cases cover the full `matches` and
+`findFirstIn` paths as well as the two direct engines.
+
+A second lazy-loop defect was then found in the backtracking alternative itself. Taking the lazy
+body alternative restored the *previous* `loopEntry`, so a body that returned empty did not trip
+the `entry == pos` guard and was entered again indefinitely. `^(a*?)*?b$` on `"ab"` (java: true)
+did not finish, and `^(a*?b*?)*?$` on `"aaabbb"` reached the unbudgeted empty-width fallback.
+The body alternative now restores the entry to the position it is being re-entered at, so an empty
+body forces the exit. Both cases are pinned in `LoopLazyTableTests` and finish. The restoration
+alone was not enough: a stale entry left by a failed `ALT` branch could make a lazy loop skip a
+body it had never tried on the current path, and `^(a*?|b)*?b$` on `"aab"` returned false where
+java returns true. `BacktrackVM.run` therefore trails every `loopEntry` write and rewinds the
+trail to the mark stored in each choice point on backtracking. `LoopLazyTableTests` pins that
+counterexample too.
+
+`RE2Machine` now also evaluates `EMPTY_WIDTH` in its epsilon closure, so `BacktrackVM` can hand assertion
+programs to the Pike VM instead of running them unbudgeted; the remaining unbounded path is only
+for an instruction the Pike VM cannot lower at all. `LoopLazyTableTests` additionally compares
+`RE2Machine.matches`/`find` against java for `^ $ \A \z \b \B`; the JVM-only `LazyParity`
+adds the `\Z` find (the JS/Native java ports do not accept `\Z`). `find(input, startAt)` now
+seeds start threads in the original input from an absolute offset rather than slicing it, so
+assertions and captures keep their context; `LoopLazyTableTests` pins `^` and `\b` from a
+nonzero offset. The budgeted CPS fallback now also hands assertion programs to the Pike VM:
+`linearMatch` uses `RE2Machine.matchesPrefix` for `lookingAt`, and `matchesWithCapsBudget`
+forces a one-step handoff in `LoopLazyTableTests`. The old unbudgeted CPS assertion path is
+gone.
+
+`AnchorLazyParity` adds 119 lazy/assertion patterns over inputs of length 0–6 on
+`{a,b,\n}` plus CR/NEL/LS/PS cases: 131,376 comparisons each for full match, group-0
+captures, unanchored find and `lookingAt`. The corpus includes Ergo-suggested `.`, class-atom and bounded
+lazy shapes, and newline-sensitive `$`/`\Z`/`\z` cases; no Java disagreement.
+
+A Pike queue-order edge was found while extending the corpus: a greedy loop with a nullable
+body can order its exit after a lower-priority consuming path. `(a*?)*` on `"a"` returned
+`(0,1)` instead of Java/Python's `(0,0)`, and `(a|b*?)*` on `"ab"` returned `"ab"` (Python and
+JavaScript agree with Pike) where java's leftmost match is `"a"`. The latter is a java-vs-PCRE
+semantic divergence, not an engine defect; `Prog.hasGuardedGreedyLoop` identifies the shape via
+`ProgAnalysis.loopSafety`, and `re2FindCaps`, runtime `split`, and `prefixCaps` use the
+Java-priority CPS matcher for it. Full-match verdict and captures remain on the Pike VM.
+`AnchorLazyParity`, `SplitDifferential` and `LoopLazyTableTests` pin the behaviour.
+
+`benchmark/.../LinearFallbackProbe` measures the remaining Pike fallbacks on the catastrophic
+`(a+)+b` / `"a" * n + "c"` shape: prefix captures 0.277/0.394/0.652 ms, split 0.065/0.121/0.296
+ms and find 0.054/0.117/0.293 ms at n=256/1024/4096, linear rather than exponential.
+
+Dot now follows java's default line terminators: `Pattern.javaDotSet` excludes LF, CR, NEL,
+LS and PS, `ProgramCompiler` recognises that exact range set as `RUNE_ANY_NOT_NL`, and the Pike
+step rejects EOF (`rune == -1`) for every consuming opcode. Explicit `[^\n]` stays a generic
+class and keeps its old meaning. `JavaParityMatrixTests` now has only the possessive `a*+`
+family in `knownDivergences`; the previous `dot .` divergence is gone.
+`SplitDifferential` also checks 98 dot/line-terminator splits, including the staged `.` path.
+The staged backtracking matcher had rejected the `RUNE_ANY_NOT_NL` opcode, so `.regex` did not
+compile; it now accepts every rune opcode and staged dot matches Java.
+
+`benchmark/.../BacktrackTrailProbe` compares direct `BacktrackVM.matches` on the current tree
+with the pre-trail `bfe2e9d`, best of 7 after warm-up on the same pinned core. Loop-free
+`abcdef`, greedy `a*b`, `(a|b)*c`, `(a*?b*?)*?b` and `(a*?|b)*?b` over inputs of 256, 1024 and
+4096 chars all stayed within run-to-run noise (for example lazy at 1024: 0.794 ms before, 0.774
+ms after; greedy at 4096: 0.956 before, 0.988 after). The trail is not a measurable regression
+on these paths; the probe asserts each verdict before timing it.

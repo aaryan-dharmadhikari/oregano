@@ -366,7 +366,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
         walk(inner, inRep)
       case Pattern.Cat(ps)         => ps.foreach(walk(_, inRep))
       case Pattern.Alt(l, r)       => walk(l, inRep); walk(r, inRep)
-      case Pattern.Rep0(inner, _)  => walk(inner, true)
+      case Pattern.Rep0(inner, _, _)  => walk(inner, true)
       case _                       => ()
     }
     walk(p, false)
@@ -386,7 +386,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       case Pattern.Lit(_) | Pattern.Class(_) => false
       case Pattern.Cat(ps)             => ps.exists(walk(_, inRep))
       case Pattern.Alt(l, r)           => walk(l, inRep) || walk(r, inRep)
-      case Pattern.Rep0(inner, _)      => walk(inner, true)
+      case Pattern.Rep0(inner, _, _)      => walk(inner, true)
       case Pattern.Capture(_, inner)   => walk(inner, inRep)
     }
     walk(p, false)
@@ -399,7 +399,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       case Pattern.Capture(idx, inner) => m(idx) = parent; walk(inner, idx)
       case Pattern.Cat(ps)             => ps.foreach(walk(_, parent))
       case Pattern.Alt(l, r)           => walk(l, parent); walk(r, parent)
-      case Pattern.Rep0(inner, _)      => walk(inner, parent)
+      case Pattern.Rep0(inner, _, _)      => walk(inner, parent)
       case _                           => ()
     }
     walk(p, 0)
@@ -421,7 +421,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       case Pattern.Lit(_) | Pattern.Class(_) | Pattern.Emp(_) => false
       case Pattern.Cat(ps)                                   => ps.exists(walk(_, inRep))
       case Pattern.Alt(l, r)                                 => walk(l, inRep) || walk(r, inRep)
-      case Pattern.Rep0(inner, _)                            => walk(inner, true)
+      case Pattern.Rep0(inner, _, _)                            => walk(inner, true)
       case Pattern.Capture(_, inner) =>
         (inRep && inner.isInstanceOf[Pattern.Capture]) || walk(inner, inRep)
     }
@@ -501,6 +501,18 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
     succeed
   }
 
+  it should "keep the last iteration's captures in a repeated group" in {
+    // JDK 21 java reports group 1 = "" and group 2 = "a" here; Python re agrees with
+    // Oregano: "" and "b". The parent is unset while the child comes from an earlier
+    // iteration, so java's pair is not a coherent last-iteration capture.
+    val re = "c(([ab]){0,2}){4}"
+    val in = "caab"
+    val p = Pattern.compile(re)
+    val caps = CPSMatcher.matchesWithCaps(p.pattern, p.groupCount, in).getOrElse(fail("no match"))
+    val text = (0 until caps.length / 2).map(i => in.substring(caps(2 * i), caps(2 * i + 1)))
+    text shouldBe Vector("caab", "", "b")
+  }
+
   private def javaDesc(m: java.util.regex.Matcher): String =
     if (!m.matches()) "no match"
     else (0 to m.groupCount()).map(i => s"$i=${Try((m.start(i), m.end(i))).getOrElse("unset")}").mkString(" ")
@@ -575,6 +587,7 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
       if (pr.isDefined && jp.isSuccess && ambiguousCountedRep(re)) succeed
       else if (pr.isDefined && jp.isSuccess) {
         val (parsed, _) = pr.get
+        val inRep       = groupsInRepetition(parsed.pattern)
         val m           = jp.get.matcher(in)
         val jMatched    = m.matches()
         val caps        = CPSMatcher.matchesWithCaps(parsed.pattern, parsed.groupCount, in)
@@ -586,7 +599,13 @@ class EngineAgreementProperties extends AnyFlatSpec with ScalaCheckPropertyCheck
             val theirs: Seq[String | Null] = (0 until arr.length / 2).map(i => Try(m.group(i)).getOrElse(null))
             withClue(s"ours=${ours.map(o => if (o == null) "<null>" else s"'$o'")}\ntheirs=${theirs.map(o => if (o == null) "<null>" else s"'$o'")}\n") {
               ours.zip(theirs).zipWithIndex.foreach { case ((o, t), i) =>
-                if (t == null && o != null) {
+                // Groups inside repetitions are the documented java anomaly (§9.12): java can
+                // report a child span from an iteration it abandoned. `c(([ab]){0,2}){4}` on
+                // "caab" is a witness -- java says group 2 is "a"; Oregano and Python report
+                // "b", the last iteration. Only the verdict and non-repetition groups are
+                // compared here; CaptureSanityProperties covers the rest.
+                if (inRep.contains(i)) ()
+                else if (t == null && o != null) {
                   // java: unset. Oregano: allowed only the empty string, i.e. the
                   // zero-width span of the same documented divergence.
                   withClue(s"slot $i: java null, Oregano '$o'\n") { o shouldBe "" }

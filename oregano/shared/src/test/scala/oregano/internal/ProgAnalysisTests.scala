@@ -50,7 +50,7 @@ class ProgAnalysisTests extends AnyFlatSpec with ScalaCheckPropertyChecks {
         case Pattern.Class(_)           => false // a class eats one character; an empty class eats none at all
         case Pattern.Cat(ps)            => ps.forall(nullable)
         case Pattern.Alt(left, right)   => nullable(left) || nullable(right)
-        case Pattern.Rep0(_, _)         => true
+        case Pattern.Rep0(_, _, _)         => true
         case Pattern.Capture(_, inner)  => nullable(inner)
         case Pattern.Emp(_)             => true // a zero-width assertion consumes nothing
     }
@@ -61,7 +61,7 @@ class ProgAnalysisTests extends AnyFlatSpec with ScalaCheckPropertyChecks {
         case Pattern.Lit(_) | Pattern.Class(_) => Nil
         case Pattern.Cat(ps)                   => ps.flatMap(rep0BodyNullability)
         case Pattern.Alt(left, right)          => rep0BodyNullability(left) ++ rep0BodyNullability(right)
-        case Pattern.Rep0(inner, _)            => nullable(inner) :: rep0BodyNullability(inner)
+        case Pattern.Rep0(inner, _, _)            => nullable(inner) :: rep0BodyNullability(inner)
         case Pattern.Capture(_, inner)         => rep0BodyNullability(inner)
         case Pattern.Emp(_)                    => Nil
     }

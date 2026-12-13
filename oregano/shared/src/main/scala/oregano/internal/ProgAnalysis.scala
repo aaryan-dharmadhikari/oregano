@@ -74,7 +74,7 @@ object ProgAnalysis {
         }
     }
 
-    /** Classify every `LOOP` instruction in `prog`, ordered by instruction index. */
+    /** Classify every loop instruction (`LOOP` or `LOOP_LAZY`) in `prog`, ordered by pc. */
     def loopSafety(prog: Prog): List[LoopFinding] = {
         val succ = successors(prog)
         val preds = predecessors(succ)
@@ -84,7 +84,7 @@ object ProgAnalysis {
         val dom = dominators(reachable.toList.sorted, prog.start, reachablePreds)
 
         (0 until prog.numInst).toList
-            .filter(pc => prog.getInst(pc).op == InstOp.LOOP)
+            .filter(pc => prog.getInst(pc).op == InstOp.LOOP || prog.getInst(pc).op == InstOp.LOOP_LAZY)
             .map { pc =>
                 if (!reachable.contains(pc)) LoopFinding(pc, LoopKind.Unreachable, Nil, Nil)
                 else {
@@ -128,7 +128,8 @@ object ProgAnalysis {
                 case InstOp.MATCH | InstOp.FAIL => Nil
                 // both fields are real targets: whichever edge is the body and whichever the
                 // exit is not recoverable from a bare Prog, so the analysis is edge-symmetric
-                case InstOp.ALT | InstOp.ALT_MATCH | InstOp.LOOP => List(i.out, i.arg).filter(inRange).distinct
+                case InstOp.ALT | InstOp.ALT_MATCH | InstOp.LOOP | InstOp.LOOP_LAZY =>
+                    List(i.out, i.arg).filter(inRange).distinct
                 case _                                           => List(i.out).filter(inRange)
             }
             pc -> ss

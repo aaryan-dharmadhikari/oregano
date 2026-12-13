@@ -404,8 +404,6 @@ class JavaParityMatrixTests extends AnyFlatSpec {
       * cannot rot: entries that stop diverging also fail.
       */
     private val knownDivergences: Set[String] = Set(
-        // `Regex.Dot` is `AllSet -- '\n'`; java's dot also excludes \r, \u0085, \u2028, \u2029
-        "dot .",
         // `a*+` parses as (a*)+ and gives back on backtracking: java's possessive does not
         "possessive a*+"
     )

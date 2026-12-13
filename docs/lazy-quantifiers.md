@@ -1,9 +1,61 @@
-# Lazy quantifiers: what it would take
+# Lazy quantifiers
 
-`a*?`, `a+?`, `a??`, `a{2,3}?` are rejected by the parser today, and that rejection is deliberate:
-see the comment above `postfixOps` in `parser.scala` and the pins in `ParserDifferential`. This note
-records why it is not a one-line acceptance and what the change actually touches, so the work can be
-done in one pass instead of rediscovered.
+**Implemented.** `a*?`, `a+?`, `a??`, `a{2,3}?` parse and behave as java does, verified by
+`LazyParity`: 1260 runtime cases (every input of length 0-5 over `{a,b}` for twenty patterns,
+comparing verdicts, find extents and capture spans against `java.util.regex`, on both Oregano
+engines), 315 staged cases, and 1260 `findPrefixOf` plus 1260 full-match capture comparisons. `LazyModelCases` adds 61,209 cases from patterns proposed by Kimi,
+Ergo and Hy4, run over all inputs to length 5 over `{a,b,c}`; the one extra capture divergence it
+found is java's, not Oregano's, and is recorded in §9.12 of `verification.md`. This note is kept as
+the record of what the change touches and what the first three drafts of it got wrong; the sections
+below were the plan, and are now the design.
+
+## What actually landed
+
+- `Pattern.Rep0` carries `lazyQ`, and `Regex.Lazy` wraps a quantified node so the parser does not
+  have to grow a flag on every quantifier form. `PatternBuilder` decides what laziness means per
+  form: `x??` is an exit-first `Alt` and needs no opcode at all; `x{n}?` has no laziness (java
+  accepts it and behaves greedily); every optional copy of `x{n,m}?` is exit-first, not just the
+  last one.
+- `InstOp.LOOP_LAZY` keeps `LOOP`'s field convention (`out` = body, `arg` = exit) and differs only
+  in runtime order. The old `nongreedy` branch in `ProgramCompiler.star` did the opposite -- it
+  swapped the fields -- which would have made every loop analysis read the exit as the body. That
+  was the single most useful thing the review caught, and it is why the two live side by side in
+  one function with a comment.
+- `BacktrackVM`: exit first, body pushed as the alternative, same `loopEntry(id) == pos` guard
+  (if the body was already entered here and consumed nothing, only the exit remains).
+- `CPSMatcher`: both paths try `cont(p)` before the body, and a body that matches empty returns -1
+  instead of recursing (the exit has already failed at that position).
+- `RE2Machine`: the exit thread is enqueued before the body thread. Queue order *is* the priority,
+  and the per-position `q.contains(pc)` check is the empty-body guard, so that case needs no
+  bookkeeping of its own.
+- `Prog.hasLazyLoop` + `isLinearlySearchable` refusing it: Backoffs' Theorem 1 is a greedy
+  argument. A lazy *finite* alternation is not a loop and stays on the fast path, which the first
+  version of the predicate test got wrong by rejecting `a{0,3}?b` too.
+- **A large counted repetition is a runtime-engine stress test.** `a{0,2000}?b` expands to a
+  6000-instruction ALT/NOP chain, which overflowed the recursive `RE2Machine.add` closure. The
+  exception was swallowed by `re2FindCaps`, so `runtimeEngine` silently restarted in the CPS
+  matcher at every start position and did not finish a 256-character input in 90 s. `add` is now
+  iterative above 512 instructions (recursive below, where it is a little faster), and the same
+  call lowers and returns the correct match. `LazyPerfProbe` measures the remaining cost: a
+  pattern that large does 20-170 ms of Pike work per search. The `X.regex` number in that table is
+  not Oregano -- the macro refuses to stage this pattern and falls back to the JDK matcher -- so it
+  is a useful comparison but not evidence of a fast path. `IterativeAddTests` /
+  `IterativeAddParity` pin the behaviour (304 java cases), and `SplitDifferential` adds 465
+  runtime + 186 staged lazy-separator comparisons.
+- **A lazy loop still needs its own loop id.** `Prog.loopTable` counted only `LOOP`, so every
+  lazy loop shared slot 0 and an inner lazy loop could make the outer one take its exit at the
+  same position: `(a*?b*?)*?b` on `"aaabbb"` was false in `BacktrackVM` and true in java and the
+  Pike VM. The table now counts both opcodes; `LoopLazyTableTests` pins it and `LazyModelCases`
+  (61,209 cases) now exercises `Regex.runtimeEngine` rather than the JDK-backed `Regex.runtime`.
+- **The lazy body alternative must restore the current position's loop entry.** Restoring the
+  previous value made an empty body re-enter forever: `^(a*?)*?b$` on `"ab"` hung while java
+  matched. The alternative now restores `loopEntry(id) = pos`, so the empty-body guard forces the
+  exit. This also makes the anchored nested case `^(a*?b*?)*?$` on `"aaabbb"` finish; both are in
+  `LoopLazyTableTests`.
+- **Loop entries are path state, not global state.** Restoring only at loop choices let an `ALT`
+  branch leak an entry into a sibling branch: `^(a*?|b)*?b$` on `"aab"` skipped a body it had not
+  tried and returned false (java true). Every `loopEntry` write is now trailed and rewound to the
+  mark saved in each choice point on backtracking.
 
 ## What laziness is
 

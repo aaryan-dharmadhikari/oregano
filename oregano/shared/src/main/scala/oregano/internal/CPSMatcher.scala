@@ -50,7 +50,7 @@ private[oregano] object CPSMatcher {
             val right = compile(p2, input, noCaps, pos, cont, groupsExpr)
             '{ val lp = $left; if lp >= 0 then lp else $right }
 
-        case Pattern.Rep0(sub, _) => '{
+        case Pattern.Rep0(sub, _, lazyQ) => '{
             def self(p: Int): Int =
                 // Empty-match iteration (next == p): don't recurse (infinite loop) and don't
                 // return -1 (that would unwind the empty iteration's captures). Run the loop
@@ -58,7 +58,17 @@ private[oregano] object CPSMatcher {
                 // matching java/PCRE last-iteration-wins semantics (see BacktrackingProgMatcher).
                 val step = ${compile(sub, input, noCaps, 'p, (next: Expr[Int]) => '{ if $next != p then self($next) else ${cont(next)} }, groupsExpr)}
                 if step >= 0 then step else ${cont('p)}
-            self($pos)
+            if ${Expr(lazyQ)} then {
+                // Lazy is the same recursion with the exit tried first. When the body matches empty
+                // the exit has already failed, so returning -1 abandons that iteration -- recursing
+                // would not terminate and re-running the exit would repeat a failure.
+                def lazySelf(p: Int): Int = {
+                    val exit = ${cont('p)}
+                    if exit >= 0 then exit
+                    else ${compile(sub, input, noCaps, 'p, (next: Expr[Int]) => '{ if $next != p then lazySelf($next) else -1 }, groupsExpr)}
+                }
+                lazySelf($pos)
+            } else self($pos)
         }
 
         case Pattern.Capture(idx, sub) => groupsExpr match {
@@ -153,7 +163,7 @@ private[oregano] object CPSMatcher {
                     if lp >= 0 then lp else right(pos, groups)
                 }
 
-            case Pattern.Rep0(sub, _) =>
+            case Pattern.Rep0(sub, _, lazyQ) =>
                 def loop(pos: Int, groups: Array[Int]): Int = {
                     val step = compile(sub) { (nextPos, _) =>
                         if (nextPos != pos) {
@@ -169,7 +179,15 @@ private[oregano] object CPSMatcher {
                     if out >= 0 then out else cont(pos, groups)
                 }
 
-                loop
+                def lazyLoop(pos: Int, groups: Array[Int]): Int = {
+                    val exit = cont(pos, groups)
+                    if exit >= 0 then exit
+                    else compile(sub) { (nextPos, _) =>
+                        if (nextPos != pos) lazyLoop(nextPos, groups) else -1
+                    }(pos, groups)
+                }
+
+                if (lazyQ) lazyLoop else loop
 
             case Pattern.Capture(idx, sub) =>
                 val inner = compile(sub) { (endPos, _) =>
@@ -220,33 +238,17 @@ private[oregano] object CPSMatcher {
         case Pattern.Lit(_) | Pattern.Class(_) | Pattern.Emp(_) => 1
         case Pattern.Cat(ps)                                    => ps.foldLeft(1)((n, q) => n + nodeCount(q))
         case Pattern.Alt(l, r)                                  => 1 + nodeCount(l) + nodeCount(r)
-        case Pattern.Rep0(x, _)                                 => 1 + nodeCount(x)
+        case Pattern.Rep0(x, _, _)                                 => 1 + nodeCount(x)
         case Pattern.Capture(_, x)                              => 1 + nodeCount(x)
     }
 
-    private def hasEmptyWidth(p: Pattern): Boolean = p match {
-        case Pattern.Emp(_)      => true
-        case Pattern.Lit(_) | Pattern.Class(_) => false
-        case Pattern.Cat(ps)     => ps.exists(hasEmptyWidth)
-        case Pattern.Alt(l, r)   => hasEmptyWidth(l) || hasEmptyWidth(r)
-        case Pattern.Rep0(x, _)  => hasEmptyWidth(x)
-        case Pattern.Capture(_, x) => hasEmptyWidth(x)
-    }
-
-    /** The linear engine, as `matches` or as `lookingAt` (which is a full match of a
-      * prefix, so it is one anchored run per candidate end, longest first).
+    /** The linear engine, as `matches` (anchored both ends) or `lookingAt` (anchored at
+      * the start, free at the end).
       */
     private def linearMatch(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
         val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
         if (anchorEnd) RE2Machine(prog).matches(input)
-        else {
-            var end = input.length
-            while (end >= 0) {
-                if (RE2Machine(prog).matches(input.subSequence(0, end))) return true
-                end -= 1
-            }
-            false
-        }
+        else RE2Machine(prog).matchesPrefix(input)
     }
 
     def matchesWithCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
@@ -260,8 +262,7 @@ private[oregano] object CPSMatcher {
         try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
         catch {
             case _: BudgetExceeded =>
-                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd = true)
-                else RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+                RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
         }
 
     /** Budgeted capture search: the Pike VM threads a capture array per thread, so it can
@@ -273,8 +274,7 @@ private[oregano] object CPSMatcher {
         try makeMatcher(pattern, numGroups, budget)(input, 0, anchorEnd = true)
         catch {
             case _: BudgetExceeded =>
-                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd = true)
-                else RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
+                RE2Machine(ProgramCompiler.compileRegexp(pattern, numGroups)).matchesWithCaps(input)
         }
     }
 
@@ -289,10 +289,18 @@ private[oregano] object CPSMatcher {
         if (!Prefilter.of(pattern).mayStartMatch(input)) false
         else budgeted(pattern, numGroups, input, anchorEnd = false)
 
-    /** `lookingAt` with captures: the match must start at 0, and may end anywhere. */
+    /** `lookingAt` with captures: the match must start at 0, and may end anywhere. One Pike
+      * pass; falls back to CPS only if the program cannot be lowered.
+      */
     def prefixCaps(pattern: Pattern, numGroups: Int, input: CharSequence): Option[Array[Int]] =
         if (!Prefilter.of(pattern).mayStartMatch(input)) None
-        else makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
+        else {
+            val prog = ProgramCompiler.compileRegexp(pattern, numGroups)
+            if (prog.hasGuardedGreedyLoop) makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false)
+            else
+                try RE2Machine(prog).matchesPrefixWithCaps(input)
+                catch { case _: Throwable => makeMatcher(pattern, numGroups)(input, 0, anchorEnd = false) }
+        }
 
     /** One unanchored Pike VM pass from `from`, captures included.
       *
@@ -302,17 +310,12 @@ private[oregano] object CPSMatcher {
       */
     private[oregano] def re2FindCaps(prog: Prog, input: CharSequence, from: Int): Option[Option[Array[Int]]] =
         if (from > input.length) Some(None)
+        else if (prog.hasGuardedGreedyLoop) None
         else
             try {
-                val m   = RE2Machine(prog)
-                val sub = input.subSequence(from, input.length)
-                if (!m.find(sub)) Some(None)
-                else {
-                    val c = m.submatches
-                    var i = 0
-                    while (i < c.length) { if (c(i) >= 0) c(i) += from; i += 1 }
-                    Some(Some(c))
-                }
+                val m = RE2Machine(prog)
+                if (!m.find(input, from)) Some(None)
+                else Some(Some(m.submatches))
             }
             catch { case _: Throwable => None }
 
@@ -329,7 +332,8 @@ private[oregano] object CPSMatcher {
     }
 
     /** Run the CPS matcher under a step budget; hand over to the linear engine when it is
-      * exhausted, unless the pattern has a zero-width assertion that engine cannot lower.
+      * exhausted. `linearMatch` uses the Pike VM's anchored (`matches`) or prefix
+      * (`matchesPrefix`) entry point; both evaluate assertions against the original input.
       */
     private def budgeted(pattern: Pattern, numGroups: Int, input: CharSequence, anchorEnd: Boolean): Boolean = {
         // the necessary condition first: without it, a rejected input still costs the full
@@ -337,9 +341,7 @@ private[oregano] object CPSMatcher {
         if (!Prefilter.of(pattern).mayContainMatch(input)) return false
         try makeMatcher(pattern, numGroups, budgetFor(pattern, input.length))(input, 0, anchorEnd).isDefined
         catch {
-            case _: BudgetExceeded =>
-                if (hasEmptyWidth(pattern)) makeMatcher(pattern, numGroups, -1L)(input, 0, anchorEnd).isDefined
-                else linearMatch(pattern, numGroups, input, anchorEnd)
+            case _: BudgetExceeded => linearMatch(pattern, numGroups, input, anchorEnd)
         }
     }
 

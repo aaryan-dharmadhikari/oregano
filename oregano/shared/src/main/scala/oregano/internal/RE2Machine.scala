@@ -126,7 +126,17 @@ class RE2Machine(val prog: Prog) extends Machine {
         poolSize += 1
     }
 
-    def add(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null): RE2Thread | Null = {
+    /** Epsilon closure, small programs take the recursive form (fewer instructions per step),
+      * large ones the iterative form (the recursive one overflows the JVM stack on a counted
+      * repetition expanded into a deep ALT/NOP chain). The threshold is a measured compromise:
+      * `a{0,500}?b` (1503 instructions) is three times faster iteratively, while ordinary
+      * patterns are faster recursively.
+      */
+    def add(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null, input: CharSequence | Null = null): RE2Thread | Null =
+        if (prog.numInst > 512) addIterative(pc, pos, cap, q, t, input)
+        else addRecursive(pc, pos, cap, q, t, input)
+
+    private def addRecursive(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null, input: CharSequence | Null): RE2Thread | Null = {
         if (pc == 0) t
         else if (q.contains(pc)) t
         else {
@@ -135,21 +145,30 @@ class RE2Machine(val prog: Prog) extends Machine {
 
             inst.op match {
                 case InstOp.FAIL => t
-                case InstOp.NOP => add(inst.out, pos, cap, q, t)
+                case InstOp.NOP => addRecursive(inst.out, pos, cap, q, t, input)
 
                 case InstOp.ALT | InstOp.LOOP =>
-                    val t1 = add(inst.out, pos, cap, q, t)
-                    add(inst.arg, pos, cap, q, t1)
+                    val t1 = addRecursive(inst.out, pos, cap, q, t, input)
+                    addRecursive(inst.arg, pos, cap, q, t1, input)
+
+                case InstOp.LOOP_LAZY =>
+                    val t1 = addRecursive(inst.arg, pos, cap, q, t, input)
+                    addRecursive(inst.out, pos, cap, q, t1, input)
 
                 case InstOp.CAPTURE =>
                     if (inst.arg < ncap) {
                         val old = cap(inst.arg)
                         cap(inst.arg) = pos
-                        add(inst.out, pos, cap, q, null)
+                        addRecursive(inst.out, pos, cap, q, null, input)
                         cap(inst.arg) = old
                         t
                     }
-                    else add(inst.out, pos, cap, q, t)
+                    else addRecursive(inst.out, pos, cap, q, t, input)
+
+                case InstOp.EMPTY_WIDTH =>
+                    if (input == null) throw new IllegalStateException("add needs the input to evaluate EMPTY_WIDTH")
+                    else if (EmptyWidth.test(inst.arg, input, pos)) addRecursive(inst.out, pos, cap, q, t, input)
+                    else t
 
                 case InstOp.MATCH | InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL =>
                     val thread = if t == null then alloc(inst) else { t.inst = inst; t }
@@ -164,7 +183,129 @@ class RE2Machine(val prog: Prog) extends Machine {
         }
     }
 
-    def step(runq: RE2Queue, nextq: RE2Queue, pos: Int, rune: Int): Boolean = {
+    // `add` is a depth-first epsilon closure. It used to be written directly:
+    //
+    //   case NOP      => add(inst.out, ...)
+    //   case ALT|LOOP => add(inst.arg, ..., add(inst.out, ...))
+    //   case CAPTURE  => add(inst.out, ...); cap(slot) = old
+    //
+    // which recurses once per instruction in the epsilon closure. A counted repetition is
+    // expanded by `PatternBuilder`, so `a{0,2000}b` is a 2000-deep chain of ALTs and NOPs; the
+    // closure overflowed the JVM stack, `re2FindCaps` caught the `Throwable`, and `runtimeEngine`
+    // silently fell back to a CPS matcher that restarts at every start position -- measured at
+    // >90 s on a 256-character input. The iterative form below is the same depth-first traversal
+    // with an explicit action stack. `a{0,2000}b` and its lazy form both lower now.
+    //
+    // The scratch arrays are per machine, not per call: `add` runs once per input position and is
+    // not re-entrant, so allocating the stack here would put an O(numInst) allocation in the
+    // inner loop. They grow only if a closure nests deeper than `prog.numInst`.
+    private var addPcKind: Array[Int] = new Array[Int](16)
+    private var addPc: Array[Int] = new Array[Int](16)
+    private var addT: Array[RE2Thread | Null] = new Array[RE2Thread | Null](16)
+    private var addSlot: Array[Int] = new Array[Int](16)
+    private var addOld: Array[Int] = new Array[Int](16)
+
+    private def ensureAddStack(n: Int): Unit = {
+        if (addPc.length < n) {
+            val cap = math.max(n, addPc.length * 2)
+            addPcKind = java.util.Arrays.copyOf(addPcKind, cap)
+            addPc = java.util.Arrays.copyOf(addPc, cap)
+            addT = java.util.Arrays.copyOf(addT, cap)
+            addSlot = java.util.Arrays.copyOf(addSlot, cap)
+            addOld = java.util.Arrays.copyOf(addOld, cap)
+        }
+    }
+
+    // stack action kinds
+    private inline val AddCall = 0     // evaluate pc with t
+    private inline val AddAltRight = 1 // evaluate pc with the result of the left branch
+    private inline val AddCapRestore = 2 // restore a capture slot after the whole subtree
+
+    private def addIterative(pc: Int, pos: Int, cap: Array[Int], q: RE2Queue, t: RE2Thread | Null, input: CharSequence | Null): RE2Thread | Null = {
+        ensureAddStack(2 * prog.numInst + 8)
+        var sp = 0
+        var res: RE2Thread | Null = null
+
+        // push the initial call
+        addPcKind(0) = AddCall; addPc(0) = pc; addT(0) = t; sp = 1
+
+        while (sp > 0) {
+            sp -= 1
+            val kind = addPcKind(sp)
+
+            if (kind == AddAltRight) {
+                // the left subtree of an ALT/LOOP has been fully added; its unused thread object
+                // is passed to the right subtree, exactly as the recursive `add(arg, ..., t1)` did
+                addPcKind(sp) = AddCall
+                addT(sp) = res
+                sp += 1
+            }
+            else if (kind == AddCapRestore) {
+                // the recursive CAPTURE discarded the subtree's thread and returned `t`
+                cap(addSlot(sp)) = addOld(sp)
+                res = addT(sp)
+            }
+            else {
+                val curPc = addPc(sp)
+                val curT  = addT(sp)
+                if (curPc == 0 || q.contains(curPc)) res = curT
+                else {
+                    val d = q.add(curPc)
+                    val inst = prog.insts(curPc)
+                    inst.op match {
+                        case InstOp.FAIL => res = curT
+
+                        case InstOp.NOP =>
+                            addPcKind(sp) = AddCall; addPc(sp) = inst.out; addT(sp) = curT; sp += 1
+
+                        case InstOp.ALT | InstOp.LOOP =>
+                            addPcKind(sp) = AddAltRight; addPc(sp) = inst.arg; sp += 1
+                            addPcKind(sp) = AddCall; addPc(sp) = inst.out; addT(sp) = curT; sp += 1
+
+                        case InstOp.LOOP_LAZY =>
+                            // exit first, then the body as the lower-priority alternative
+                            addPcKind(sp) = AddAltRight; addPc(sp) = inst.out; sp += 1
+                            addPcKind(sp) = AddCall; addPc(sp) = inst.arg; addT(sp) = curT; sp += 1
+
+                        case InstOp.EMPTY_WIDTH =>
+                            if (input == null) throw new IllegalStateException("add needs the input to evaluate EMPTY_WIDTH")
+                            else if (EmptyWidth.test(inst.arg, input, pos)) {
+                                addPcKind(sp) = AddCall; addPc(sp) = inst.out; addT(sp) = curT; sp += 1
+                            }
+                            else res = curT
+
+                        case InstOp.CAPTURE =>
+                            if (inst.arg < ncap) {
+                                val old = cap(inst.arg)
+                                cap(inst.arg) = pos
+                                addPcKind(sp) = AddCapRestore
+                                addT(sp) = curT
+                                addSlot(sp) = inst.arg
+                                addOld(sp) = old
+                                sp += 1
+                                addPcKind(sp) = AddCall; addPc(sp) = inst.out; addT(sp) = null; sp += 1
+                            }
+                            else {
+                                addPcKind(sp) = AddCall; addPc(sp) = inst.out; addT(sp) = curT; sp += 1
+                            }
+
+                        case InstOp.MATCH | InstOp.RUNE | InstOp.RUNE1 | InstOp.RUNE_ANY | InstOp.RUNE_ANY_NOT_NL =>
+                            val thread = if curT == null then alloc(inst) else { curT.inst = inst; curT }
+                            if (ncap > 0 && (thread.cap ne cap)) {
+                                Array.copy(cap, 0, thread.cap, 0, ncap)
+                            }
+                            q.denseThreads(d) = thread
+                            res = null
+
+                        case _ => throw new IllegalStateException(s"bad inst: ${inst.op}")
+                    }
+                }
+            }
+        }
+        res
+    }
+
+    def step(runq: RE2Queue, nextq: RE2Queue, pos: Int, rune: Int, input: CharSequence | Null = null): Boolean = {
         var matchedHere = false
         var j = 0
 
@@ -191,13 +332,17 @@ class RE2Machine(val prog: Prog) extends Machine {
                             matchedHere = true
                             free(runq, j + 1)
 
-                    case InstOp.RUNE => addNext = inst.matchRune(rune)
-                    case InstOp.RUNE1 => addNext = rune == inst.runes(0)
-                    case InstOp.RUNE_ANY => addNext = true
-                    case InstOp.RUNE_ANY_NOT_NL => addNext = rune != '\n'
+                    // A consuming instruction never matches EOF. Without the `rune >= 0`
+                    // guards the any-rune opcodes accepted -1 and could synthesise a match
+                    // one position past the input.
+                    case InstOp.RUNE => addNext = rune >= 0 && inst.matchRune(rune)
+                    case InstOp.RUNE1 => addNext = rune >= 0 && rune == inst.runes(0)
+                    case InstOp.RUNE_ANY => addNext = rune >= 0
+                    case InstOp.RUNE_ANY_NOT_NL =>
+                        addNext = rune >= 0 && !Pattern.isLineTerminator(rune)
                     case _ => throw new IllegalStateException(s"bad inst: ${inst.op}")
                 }
-                if (addNext) t = add(inst.out, pos + 1, t.cap, nextq, t)
+                if (addNext) t = add(inst.out, pos + 1, t.cap, nextq, t, input)
                 if (t != null) {
                     free(t)
                     runq.denseThreads(j) = null
@@ -220,10 +365,10 @@ class RE2Machine(val prog: Prog) extends Machine {
         }
         catch {
             case e: Throwable =>
-                // Leave the machine as if no call had happened. `add` throws on the instructions it
-                // cannot lower (the zero-width assertions) *after* writing their slot into the queue,
-                // so without this the next call finds the slot taken, skips the instruction and reports
-                // a verdict that never evaluated it -- see docs/verification.md §1.3.
+                // Leave the machine as if no call had happened. `add` can throw after writing its
+                // slot into the queue (for example on an unsupported instruction), so without this
+                // the next call finds the slot taken and skips the instruction -- see
+                // docs/verification.md §1.3.
                 q0.clear()
                 q1.clear()
                 // ...and the spans too: a failed call must not leave a half-written
@@ -231,6 +376,32 @@ class RE2Machine(val prog: Prog) extends Machine {
                 matchcap.indices.foreach(i => matchcap(i) = -1)
                 throw e
         }
+
+    /** `lookingAt`: anchored at the start, free at the end. Same Pike machine as `matches`,
+      * but a MATCH thread is a result at any position; used by the budgeted CPS fallback for
+      * prefix searches so assertions keep the original input context.
+      */
+    private[internal] def matchesPrefix(input: CharSequence): Boolean =
+        matchesPrefixWithCaps(input).isDefined
+
+    /** `matchesPrefix` with Oregano-layout capture spans. */
+    private[internal] def matchesPrefixWithCaps(input: CharSequence): Option[Array[Int]] = {
+        val savedAnchor = anchorEnd
+        anchorEnd = false
+        try {
+            if (!prog.prefilter.mayStartMatch(input)) {
+                matchcap.indices.foreach(i => matchcap(i) = -1)
+                None
+            } else if (runMatch(input)) Some(submatches)
+            else None
+        } catch {
+            case e: Throwable =>
+                q0.clear()
+                q1.clear()
+                matchcap.indices.foreach(i => matchcap(i) = -1)
+                throw e
+        } finally anchorEnd = savedAnchor
+    }
 
     /** The same anchored search, reporting capture spans in Oregano's layout:
       * `[start_0, end_0, start_1, end_1, …]` with `-1` for an unmatched group.
@@ -252,22 +423,32 @@ class RE2Machine(val prog: Prog) extends Machine {
       * exactly java's leftmost-first rule. Continuing to drain the queue afterwards is what
       * lets a greedy higher-priority thread extend the match to its longest form.
       */
-    private[internal] def find(input: CharSequence): Boolean = {
+    private[internal] def find(input: CharSequence): Boolean = find(input, 0)
+
+    /** `find` from an absolute start offset. The input is not sliced: `^`, `\A`, `\b`, `$`,
+      * `\z` and `\Z` must see the original neighbours, and captures are absolute positions.
+      * Start threads are seeded only at positions at or after `startAt`.
+      */
+    private[internal] def find(input: CharSequence, startAt: Int): Boolean = {
+        if (startAt > input.length) {
+            matchcap.indices.foreach(i => matchcap(i) = -1)
+            return false
+        }
         if (!prog.prefilter.mayContainMatch(input)) {
             matchcap.indices.foreach(i => matchcap(i) = -1)
             return false
         }
         val savedAnchor = anchorEnd
         anchorEnd = false
-        try searchFrom(input)
+        try searchFrom(input, math.max(0, startAt))
         finally anchorEnd = savedAnchor
     }
 
-    private def searchFrom(input: CharSequence): Boolean = {
+    private def searchFrom(input: CharSequence, startAt: Int): Boolean = {
         val len = input.length
         var runq  = q0
         var nextq = q1
-        var pos   = 0
+        var pos   = startAt
         var found = false
         var done  = false
         matchcap.indices.foreach(i => matchcap(i) = -1)
@@ -283,10 +464,10 @@ class RE2Machine(val prog: Prog) extends Machine {
                 var i = 0
                 while (i < ncap) { cap(i) = -1; i += 1 }
                 cap(0) = pos
-                val _ = add(prog.start, pos, cap, runq, null)
+                val _ = add(prog.start, pos, cap, runq, null, input)
             }
             val rune = if pos < len then input.charAt(pos).toInt else -1
-            if (step(runq, nextq, pos, rune)) found = true
+            if (step(runq, nextq, pos, rune, input)) found = true
             val tmp = runq; runq = nextq; nextq = tmp
             if (pos >= len) done = true else pos += 1
         }
@@ -303,11 +484,11 @@ class RE2Machine(val prog: Prog) extends Machine {
         matchcap.indices.foreach(i => matchcap(i) = -1)
         matchcap(0) = 0
 
-        val _ = add(prog.start, 0, matchcap.clone(), runq, null)
+        val _ = add(prog.start, 0, matchcap.clone(), runq, null, input)
 
         while (!runq.isEmpty) {
             val rune = if pos < input.length then input.charAt(pos).toInt else -1 // EOF
-            matched = step(runq, nextq, pos, rune)
+            matched = step(runq, nextq, pos, rune, input)
             // Only advance position if not at EOF
             if (pos < input.length) pos += 1
             val tmp = runq; runq = nextq; nextq = tmp

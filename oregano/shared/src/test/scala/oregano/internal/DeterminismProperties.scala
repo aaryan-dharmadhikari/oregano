@@ -143,27 +143,16 @@ class DeterminismProperties extends AnyFlatSpec with ScalaCheckPropertyChecks {
     succeed
   }
 
-  it should "report the same verdict on a reused RE2Machine after a call that threw" in {
-    // Found by the property above and pinned so it cannot regress silently: a call that
-    // throws `bad inst: EMPTY_WIDTH` leaves the machine's first queue populated, so the
-    // next call on the same instance finds the slot already occupied, skips the
-    // unsupported instruction and returns a verdict instead of throwing again:
-    //
-    //   call 1 on ""  -> throw(bad inst: EMPTY_WIDTH)
-    //   call 2 on "a" -> false      <- silently answers where it must throw
-    //   call 3 on ""  -> throw(bad inst: EMPTY_WIDTH)
-    //
-    // Fixed by clearing both queues when an exception escapes `matches` (RE2Machine.scala),
-    // so a machine that threw once throws again on the same program rather than answering.
-    // The real repair is still an RE2 lowering for the zero-width instructions; until then
-    // "throws consistently" is the contract, and this is what holds it.
+  it should "reuse a RE2Machine that has evaluated zero-width assertions" in {
+    // This used to pin the defensive contract: `EMPTY_WIDTH` could not lower, so a call threw
+    // and the machine had to clear its queues before the next call. The Pike VM now evaluates
+    // the assertion in its epsilon closure, so the same machine must give the right verdicts
+    // repeatedly without leaving queue state behind.
     val pr = Pattern.compile("\\A")
     val prog = ProgramCompiler.compileRegexp(pr.pattern, pr.groupCount)
     val machine = RE2Machine(prog)
-    val first = Try(machine.matches("")).toEither.left.map(_.getMessage)
-    val second = Try(machine.matches("a")).toEither.left.map(_.getMessage)
-    withClue(s"first=$first second=$second\n") {
-      second shouldBe first
-    }
+    machine.matches("") shouldBe true
+    machine.matches("a") shouldBe false
+    machine.matches("") shouldBe true
   }
 }

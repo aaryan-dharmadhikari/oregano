@@ -56,9 +56,9 @@ object BacktrackVM {
       * pathology bench argues for: `(a?){12}b` on an input containing the required literal
       * grows 247x per two characters here and 1.0x there (`docs/pathology-report.md`).
       *
-      * The fallback is skipped when the program contains a zero-width assertion, because
-      * `RE2Machine` cannot lower one -- in that case the search simply runs to completion
-      * as it always did.
+      * Zero-width assertions are lowered by `RE2Machine` too, so the fallback is available
+      * for those programs; only a genuinely unsupported instruction would run the
+      * backtracker to completion.
       */
     def matches(prog: Prog, input: CharSequence): Boolean = {
         if (!prog.prefilter.mayFullMatch(input)) return false
@@ -66,8 +66,10 @@ object BacktrackVM {
         try run(prog, loopId, numLoops, input, 0, anchorEnd = true, budgetFor(prog, input.length))
         catch {
             case _: BudgetExceeded =>
-                if (prog.hasEmptyWidth) run(prog, loopId, numLoops, input, 0, anchorEnd = true, -1L)
-                else RE2Machine(prog).matches(input)
+                if (prog.hasEmptyWidth) {
+                    try RE2Machine(prog).matches(input)
+                    catch { case _: Throwable => run(prog, loopId, numLoops, input, 0, anchorEnd = true, -1L) }
+                } else RE2Machine(prog).matches(input)
         }
     }
 
@@ -77,24 +79,23 @@ object BacktrackVM {
       * linear pass with the start thread seeded at every position, whereas the backtracker
       * restarts at each position and can spend its whole budget at each one. Measured on
       * `(?:a+)+b` with the literal present: 13-31 ms through the per-position loop, and the
-      * loop is only faster for the programs the VM cannot lower at all.
+      * loop is only faster for the programs the VM cannot lower at all (or when an
+      * assertion is outside the Pike VM's implemented set).
       */
     def find(prog: Prog, input: CharSequence): Boolean = {
         if (!prog.prefilter.mayContainMatch(input)) return false
-        // The Pike VM cannot lower a zero-width assertion, and it does not always *throw* on one:
-        // for `((?:[bc]*)+)+\u0000{2}|\Z` on "cccb" it returned `false` -- a wrong answer, not an
-        // exception -- so catching `Throwable` was not enough and `find` reported no match where
-        // java matches empty at the end of the input. Ask the program instead of the exception.
-        if (!prog.hasEmptyWidth)
-            try return RE2Machine(prog).find(input)
-            catch { case _: Throwable => () }
+        // The Pike VM evaluates zero-width assertions in its epsilon closure, so try it first;
+        // anything it genuinely cannot lower throws and is retried by the per-position backtracker
+        // below. Keep the catch: a silently wrong "cannot lower" would change a verdict.
+        try return RE2Machine(prog).find(input)
+        catch { case _: Throwable => () }
         val (loopId, numLoops) = prog.loopTable
         val len = input.length
 
         // one unanchored pass of the Pike VM rather than the anchored machine once per
         // start position: same answer, linear instead of O(n^2 m) -- see RE2Machine.find
         def linearFrom(from: Int): Boolean =
-            if (from > len) false else RE2Machine(prog).find(input.subSequence(from, len))
+            if (from > len) false else RE2Machine(prog).find(input, from)
 
         var start = 0
         while (start <= len) {
@@ -107,9 +108,10 @@ object BacktrackVM {
                         // `((?:[bc]*)+)+\u0000{2}|\Z` over "cccb" position 0 exhausts the budget, the
                         // `\Z` branch only matches at 4, and the early `return` reported no match
                         // where java matches empty at the end of the input.
-                        if (prog.hasEmptyWidth)
-                            run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L)
-                        else return linearFrom(start)
+                        if (prog.hasEmptyWidth) {
+                            try return linearFrom(start)
+                            catch { case _: Throwable => run(prog, loopId, numLoops, input, start, anchorEnd = false, -1L) }
+                        } else return linearFrom(start)
                 }
             if (matched) return true
             start += 1
@@ -134,7 +136,36 @@ object BacktrackVM {
         var csPos   = new Array[Int](cap)
         var csLoop  = new Array[Int](cap) // loop id whose entry to restore, or -1
         var csSaved = new Array[Int](cap) // previous loopEntry value
+        var csMark  = new Array[Int](cap) // trail length at this choice point
         var sp = 0
+
+        // Loop entries are path-dependent state. An ALT branch that changes one must not leak it
+        // into the next branch, or a lazy loop can see entry == pos from a path where its body was
+        // never entered and skip the body (a false negative). Trail every change and rewind to
+        // the length stored in the choice point on backtracking.
+        var trailId  = new Array[Int](64)
+        var trailOld = new Array[Int](64)
+        var trailSize = 0
+        def setEntry(id: Int, value: Int): Unit = {
+            val old = loopEntry(id)
+            if (old != value) {
+                if (trailSize == trailId.length) {
+                    val n = trailId.length * 2
+                    trailId  = java.util.Arrays.copyOf(trailId, n)
+                    trailOld = java.util.Arrays.copyOf(trailOld, n)
+                }
+                trailId(trailSize) = id
+                trailOld(trailSize) = old
+                trailSize += 1
+                loopEntry(id) = value
+            }
+        }
+        def undoTrail(mark: Int): Unit = {
+            while (trailSize > mark) {
+                trailSize -= 1
+                loopEntry(trailId(trailSize)) = trailOld(trailSize)
+            }
+        }
         def push(pc: Int, pos: Int, loop: Int, saved: Int): Unit = {
             if (sp == cap) {
                 cap *= 2
@@ -142,8 +173,10 @@ object BacktrackVM {
                 csPos   = java.util.Arrays.copyOf(csPos, cap)
                 csLoop  = java.util.Arrays.copyOf(csLoop, cap)
                 csSaved = java.util.Arrays.copyOf(csSaved, cap)
+                csMark  = java.util.Arrays.copyOf(csMark, cap)
             }
             csPc(sp) = pc; csPos(sp) = pos; csLoop(sp) = loop; csSaved(sp) = saved
+            csMark(sp) = trailSize
             sp += 1
         }
 
@@ -178,16 +211,33 @@ object BacktrackVM {
                     if (loopEntry(id) == pos) pc = inst.arg // body matched empty -> exit, don't spin
                     else {
                         val saved = loopEntry(id)
-                        loopEntry(id) = pos
-                        push(inst.arg, pos, id, saved)      // exit alternative (restores loopEntry)
+                        setEntry(id, pos)
+                        push(inst.arg, pos, id, saved)      // exit alternative
                         pc = inst.out                       // greedily enter the body
+                    }
+                case InstOp.LOOP_LAZY =>
+                    // The mirror image: exit now, and keep one more iteration as the alternative.
+                    // The guard is the same one -- if the body was already entered at this position
+                    // and consumed nothing, entering it again cannot make progress, so only the
+                    // exit remains. Getting the pair backwards is how a lazy loop becomes greedy
+                    // in one engine and not the others.
+                    val id = loopId(pc)
+                    if (loopEntry(id) == pos) pc = inst.arg
+                    else {
+                        setEntry(id, pos)
+                        // The body alternative must come back to *this* position's marker, not
+                        // to the previous one: if the body matches empty, the guard above has to
+                        // see entry == pos and force the exit.
+                        push(inst.out, pos, id, pos)        // body alternative
+                        pc = inst.arg                       // lazily take the exit
                     }
             }
             if (fail) {
                 if (sp > 0) {
                     sp -= 1
                     pc = csPc(sp); pos = csPos(sp)
-                    if (csLoop(sp) >= 0) loopEntry(csLoop(sp)) = csSaved(sp)
+                    undoTrail(csMark(sp))
+                    if (csLoop(sp) >= 0) setEntry(csLoop(sp), csSaved(sp))
                 } else done = true
             }
         }

@@ -14,7 +14,12 @@ enum Pattern {
     case Cat(patterns: List[Pattern])
     case Alt(left: Pattern, right: Pattern)
     case Class(diet: Diet[Int])
-    case Rep0(pat: Pattern, idx: Int)
+    /** `x*`, and with `lazyQ` set `x*?`: an unbounded repetition. `idx` identifies the loop for the
+      * engines' empty-body guard. Note that laziness is a *runtime ordering* property: the
+      * instruction layout is the same either way (`out` = body, `arg` = exit), which is what keeps
+      * the patch topology and every loop analysis unchanged.
+      */
+    case Rep0(pat: Pattern, idx: Int, lazyQ: Boolean = false)
     case Capture(groupIdx: Int, pat: Pattern)
 
     /** A zero-width assertion: matches the empty string, but only where the input is positioned
@@ -69,6 +74,20 @@ object Pattern {
         }
     }
     */
+
+    /** Java's `Pattern` line terminators, which default `.` excludes. */
+    private[internal] val javaLineTerminators: List[Int] = List(0x000a, 0x000d, 0x0085, 0x2028, 0x2029)
+
+    private[internal] def isLineTerminator(r: Int): Boolean = javaLineTerminators.contains(r)
+
+    /** The default-dot class, and its flattened range representation for the compiler's
+      * opcode recognition.
+      */
+    private[internal] val javaDotSet: Diet[Int] =
+        javaLineTerminators.foldLeft(Regex.AllSet)((set, c) => set -- Diet.one(c))
+
+    private[internal] val javaDotRunes: Array[Int] =
+        javaDotSet.toIterator.flatMap(r => Array(r.start, r.end)).toArray
 
     def lit(c: Int): Pattern = Pattern.Lit(c)
     def concat(ps: Pattern*): Pattern = Pattern.Cat(ps.toList)
@@ -141,6 +160,48 @@ class PatternBuilder {
             val p = compile(r)
             Pattern.Cat(List.fill(n)(p) ++ List.fill(m - n)(Pattern.Alt(p, Pattern.Cat(Nil))))
 
+        // Laziness is decided per quantifier form, once, here.
+        case Regex.Lazy(inner) => inner match {
+            // `x*?`: the loop prefers to exit and enters the body only on backtracking.
+            case Regex.Rep0(r) =>
+                val p = compile(r)
+                val idx = numReps
+                numReps += 1
+                Pattern.Rep0(p, idx, lazyQ = true)
+
+            // `x+?`: one mandatory copy, then a lazy loop -- `a+?` must still consume one.
+            case Regex.Rep1(r) =>
+                val p = compile(r)
+                val idx = numReps
+                numReps += 1
+                Pattern.Cat(List(p, Pattern.Rep0(p, idx, lazyQ = true)))
+
+            // `x??`: exit first. No loop, so no opcode: an `Alt` with the empty branch on the left.
+            case Regex.Opt(r) =>
+                val p = compile(r)
+                Pattern.Alt(Pattern.Cat(Nil), p)
+
+            // `x{n}?`: an exact count cannot be lazy -- java accepts it and behaves greedily.
+            case Regex.Exactly(r, n) =>
+                val p = compile(r)
+                Pattern.Cat(List.fill(n)(p))
+
+            case Regex.AtLeast(r, n) =>
+                val p = compile(r)
+                val idx = numReps
+                numReps += 1
+                Pattern.Cat(List.fill(n)(p) :+ Pattern.Rep0(p, idx, lazyQ = true))
+
+            // `x{n,m}?`: EVERY optional copy is lazy, not just the last one. Making only the tail
+            // lazy passes `a{2,3}?` but turns `a{0,3}?` into something that prefers two `a`s.
+            case Regex.Between(r, n, m) =>
+                val p = compile(r)
+                Pattern.Cat(List.fill(n)(p) ++ List.fill(m - n)(Pattern.Alt(Pattern.Cat(Nil), p)))
+
+            case other =>
+                throw IllegalArgumentException(s"Lazy can only wrap a quantifier, got: $other")
+        }
+
         case Regex.Capture(r) =>
             val groupId = nextGroup
             nextGroup += 1
@@ -158,9 +219,10 @@ class PatternBuilder {
         case Regex.InputEnd          => Pattern.Emp(32)
         case Regex.InputEndSansFinal => Pattern.Emp(64)
 
-        // Dot matches any character except newline, there is a flag to change this, could be handled
-        // Could keep a Pattern.Dot, but for now, we can use a class that matches all characters except newline as is default
-        case Regex.Dot => Pattern.Class(Regex.AllSet -- Diet.one('\n'.toInt))
+        // Java's default `.` excludes every line terminator, not just LF: CR, NEL, LS and PS
+        // too. `ProgramCompiler` recognises this exact range set and uses the compact
+        // RUNE_ANY_NOT_NL opcode for it; an explicit `[^\n]` stays a generic class.
+        case Regex.Dot => Pattern.Class(Pattern.javaDotSet)
         case _ => throw IllegalArgumentException(s"Unsupported regex: $regex")
     }
 

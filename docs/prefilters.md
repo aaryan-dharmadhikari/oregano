@@ -126,8 +126,9 @@ literal):
 | `(a?){12}b` | 247× per two characters | flat ~0.8 ms |
 | `(a\|a?){8}b` | 448× per two characters | flat ~0.8 ms |
 
-`find` needs one linear run per start position after a hand-off (O(n²m) worst case),
-because `RE2Machine` is anchored; that is still bounded, where the alternative is not.
+`find` now makes one unanchored Pike pass after a hand-off, not one anchored run per start
+position. That removes the quadratic fallback described below while keeping the search
+bounded.
 
 `CPSMatcher` got the same treatment, budgeted on `Pattern` node count rather than lowered
 instructions — cheaper, because a counted repetition expands to far more instructions
@@ -138,9 +139,10 @@ forces the hand-off with a budget of one step and checks the spans against
 `java.util.regex` exactly, on six patterns whose captures are unambiguous — so "captures
 still work after the hand-off" is a tested claim, not an assumption.
 
-**The one hole:** a program containing a zero-width assertion cannot fall back, because
-`RE2Machine` cannot lower `EMPTY_WIDTH`. Both engines still run those to completion under
-backtracking.
+**The old hole:** a program containing a zero-width assertion could not fall back because
+`RE2Machine` could not lower `EMPTY_WIDTH`. The Pike VM now evaluates the assertion in its
+epsilon closure, so those programs use the same bounded hand-off; the backtracker only runs
+unbudgeted if the Pike VM throws for a genuinely unsupported instruction.
 
 ## The staged path
 
@@ -227,8 +229,7 @@ higher-priority thread extend a match to its longest form.
 
 `runtimeEngine.findFirstIn` had the same shape and a worse cause: `CPSMatcher.findCaps`
 restarts the matcher at every position, unbudgeted. It now tries one Pike VM pass with
-captures first (`re2FindCaps`) and only falls back to CPS for programs the VM cannot lower
-(zero-width assertions).
+captures first (`re2FindCaps`) and only falls back to CPS if the VM cannot lower the program.
 
 The staged `findFirstIn` and `split` were the worst of the three: they walk positions calling
 the prefix finder, which for a non-linear program delegates to CPS *per position*. Both now
