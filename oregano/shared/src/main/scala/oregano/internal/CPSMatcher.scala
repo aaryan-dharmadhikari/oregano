@@ -322,15 +322,9 @@ private[oregano] object CPSMatcher {
         if (from > input.length) Some(None)
         else
             try {
-                val m   = RE2Machine(prog)
-                val sub = input.subSequence(from, input.length)
-                if (!m.find(sub)) Some(None)
-                else {
-                    val c = m.submatches
-                    var i = 0
-                    while (i < c.length) { if (c(i) >= 0) c(i) += from; i += 1 }
-                    Some(Some(c))
-                }
+                val m = RE2Machine(prog)
+                if (!m.find(input, from)) Some(None)
+                else Some(Some(m.submatches))
             }
             catch { case _: Throwable => None }
 

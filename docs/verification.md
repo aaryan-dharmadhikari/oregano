@@ -36,7 +36,7 @@ platform problems that had nothing to do with the engines:
   rather than Oregano, so `StagedProgCaptureDifferentialTests`,
   `BackoffsCompletenessProperties`, `CaptureSanityProperties`, `DeterminismProperties` and
   `RegexPropertyTests` are excluded from the JS target in `build.sbt`, with that reason.
-  After both fixes the JS suite runs **138 tests, 0 failed**. `NativePlatform` is built by CI on
+  After both fixes the JS suite runs **139 tests, 0 failed**. `NativePlatform` is built by CI on
 every push and runs its own 160-odd tests; that is how the *same* port divergence was confirmed a
 second time (`(a*)*b` over `"ab"`: the port says group 1 is `(0,1)`, OpenJDK and this engine say
 `(1,1)`), so the native target is not just a compile check any more. Locally there is no clang, so
@@ -173,10 +173,9 @@ parse failure). Among the accepted patterns `.` occurs 182 times, a class 1,268
 (negated 254), `|` 527, a capturing group 771, a counted repetition 797, `\Q…\E` 520,
 `\p{…}` 106, and a zero-width assertion 549.
 
-**Exclusions.** Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are outside the
-domain: Oregano has no laziness, and the parser now *rejects* them rather than
-reading them as the greedy `(a*)?`, because that reading accepts more strings than
-java's lazy form (`a+?b` would match `"b"`, which java rejects). Lookaround,
+**Exclusions.** Lazy quantifiers (`a*?`, `a+?`, `a??`, `{n,m}?`) are outside this
+generator's domain because the generator predates their implementation; they are
+covered separately in §9.10. Lookaround,
 backreferences and named groups have no production at all, so they cannot reach an
 engine through the string API. `&&` class intersection is supported by the parser
 but not generated; `\p{IsGreek}`-style Unicode properties and the
@@ -535,13 +534,10 @@ both engines, with capture spans compared to java. 403 cases per engine, all agr
 classes, so `ParserDifferential` asks it directly: a corpus of ~60 patterns covering literals,
 escapes, classes, groups, alternation, nesting, quantifiers, anchors and the malformed forms a
 parser must reject — checked in both directions, because a parser that accepts too much
-silently changes what a pattern means. Two divergences came out, both pinned with a set that
-fails loudly if the pin rots:
+silently changes what a pattern means. Lazy quantifiers are now implemented and checked
+separately in §9.10. One divergence came out, pinned with a set that fails loudly if the pin
+rots:
 
-- **Oregano rejects lazy quantifiers.** `a*?`, `a+?`, `a??`, `a{2,3}?` are java 8+ syntax and
-  Oregano's parser rejects the `?` after a quantifier. Laziness changes the order in which the
-  backtracker and the Pike VM try alternatives, so it is a different exploration rather than a
-  patch — a feature gap, deliberately not half-implemented.
 - **Oregano accepts two patterns java rejects.** `a**` (java: a quantifier cannot follow a
   quantifier) and `[a-\d]` (java: a range endpoint cannot be a class escape). Both need a
   change in how postfix operators and class ranges compose.
@@ -799,13 +795,13 @@ harness under `benchmark/`, not in ScalaTest.
 Three checks were run to make sure the suites mean what the document says they
 mean, rather than only that they pass in one configuration:
 
-- **Whole test task, JVM.** `oregano/test` in the merged tree: **346 tests, 0 failed**, 1 canceled
+- **Whole test task, JVM.** `oregano/test` in the merged tree: **347 tests, 0 failed**, 1 canceled
   (runtime staging, disabled unless `-Doregano.staging=1`), 1 ignored, 0 pending.
   Three runs back to back produce that line, but that is *not* evidence the suite is
   non-flaky: the property suites draw a fresh ScalaCheck seed each run, so a repeated
   green line means the seeds of those three runs were benign. CI has since found three
   genuine defects and four java-oracle divergences that local runs had not; see §9.
-- **The shared suites on Scala.js.** `oreganoJS/test` runs **138 tests, 0 failed** -- everything
+- **The shared suites on Scala.js.** `oreganoJS/test` runs **139 tests, 0 failed** -- everything
   that does not compare against java, which is excluded for the port reasons above.
 - **Generator productivity.** 2,000 of 2,000 sampled patterns compile (see §1 Domain),
   and it is now a test rather than a one-off measurement, so the figure cannot rot the
@@ -936,7 +932,7 @@ Two faults, both in the same short function:
    matches at 4, so the scan never got there. It now continues scanning.
 
 `RuntimeEngineTests` pins the shape with `$` in place of `\Z` (same path, no unicode escape), and
-JVM 346 / JS 138 are green.
+JVM 347 / JS 139 are green.
 
 ### 9.5 `find` with captures: 179 span comparisons
 
@@ -1017,7 +1013,7 @@ found; the habit that caught them was printing what the engine returns before co
 
 ## 10. What is left
 
-Nothing on this branch is red: 346 tests on the JVM, 138 on JS, Native compiling and testing in CI,
+Nothing on this branch is red: 347 tests on the JVM, 139 on JS, Native compiling and testing in CI,
 and every known divergence is pinned by a test that fails if the pin stops being accurate. The
 remaining items are features rather than finishing work, in the order I would take them:
 
@@ -1119,4 +1115,7 @@ counterexample too.
 programs to the Pike VM instead of running them unbudgeted; the remaining unbounded path is only
 for an instruction the Pike VM cannot lower at all. `LoopLazyTableTests` additionally compares
 `RE2Machine.matches`/`find` against java for `^ $ \A \z \b \B`; the JVM-only `LazyParity`
-adds the `\Z` find (the JS/Native java ports do not accept `\Z`).
+adds the `\Z` find (the JS/Native java ports do not accept `\Z`). `find(input, startAt)` now
+seeds start threads in the original input from an absolute offset rather than slicing it, so
+assertions and captures keep their context; `LoopLazyTableTests` pins `^` and `\b` from a
+nonzero offset.

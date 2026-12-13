@@ -393,22 +393,32 @@ class RE2Machine(val prog: Prog) extends Machine {
       * exactly java's leftmost-first rule. Continuing to drain the queue afterwards is what
       * lets a greedy higher-priority thread extend the match to its longest form.
       */
-    private[internal] def find(input: CharSequence): Boolean = {
+    private[internal] def find(input: CharSequence): Boolean = find(input, 0)
+
+    /** `find` from an absolute start offset. The input is not sliced: `^`, `\A`, `\b`, `$`,
+      * `\z` and `\Z` must see the original neighbours, and captures are absolute positions.
+      * Start threads are seeded only at positions at or after `startAt`.
+      */
+    private[internal] def find(input: CharSequence, startAt: Int): Boolean = {
+        if (startAt > input.length) {
+            matchcap.indices.foreach(i => matchcap(i) = -1)
+            return false
+        }
         if (!prog.prefilter.mayContainMatch(input)) {
             matchcap.indices.foreach(i => matchcap(i) = -1)
             return false
         }
         val savedAnchor = anchorEnd
         anchorEnd = false
-        try searchFrom(input)
+        try searchFrom(input, math.max(0, startAt))
         finally anchorEnd = savedAnchor
     }
 
-    private def searchFrom(input: CharSequence): Boolean = {
+    private def searchFrom(input: CharSequence, startAt: Int): Boolean = {
         val len = input.length
         var runq  = q0
         var nextq = q1
-        var pos   = 0
+        var pos   = startAt
         var found = false
         var done  = false
         matchcap.indices.foreach(i => matchcap(i) = -1)

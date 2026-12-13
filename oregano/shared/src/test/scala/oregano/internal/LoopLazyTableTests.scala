@@ -56,6 +56,11 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
       ("^(a*?)*?b$", "aaab"),
       ("^(a*?|b)*?b$", "aab"),
       ("^(a*?|b)*?b$", "ab"),
+      ("^(a*?|b)*?b$", "aa"),
+      ("^(a*?b??|ab)*?c$", "aabc"),
+      ("^(a*?|ab)*?bc$", "abc"),
+      ("^(a*|b)*b$", "aab"),
+      ("^(a*|b)*b$", "aa"),
       ("^(a*?b*?)*?$", "aaabbb")
     ).foreach { case (re, in) =>
       val prog = progOf(re)
@@ -100,6 +105,25 @@ class LoopLazyTableTests extends AnyFlatSpec with Matchers {
       withClue(s"Pike VM find /$re/ on '$in': ") {
         RE2Machine(prog).find(in) shouldBe jm.find()
       }
+    }
+  }
+
+  it should "find from an absolute offset without losing assertion context" in {
+    val ap = Pattern.compile("^abc")
+    val anchored = ProgramCompiler.compileRegexp(ap.pattern, ap.groupCount)
+    val machine = RE2Machine(anchored)
+    machine.find("abc", 0) shouldBe true
+    machine.find("abc", 1) shouldBe false
+    CPSMatcher.re2FindCaps(anchored, "abc", 1) shouldBe Some(None)
+
+    val wp = Pattern.compile("\\bcat\\b")
+    val word = ProgramCompiler.compileRegexp(wp.pattern, wp.groupCount)
+    val wm = RE2Machine(word)
+    wm.find("a cat", 2) shouldBe true
+    wm.submatches.take(2).toList shouldBe List(2, 5)
+    CPSMatcher.re2FindCaps(word, "a cat", 2) match {
+      case Some(Some(caps)) => caps.take(2).toList shouldBe List(2, 5)
+      case other            => fail(s"unexpected re2FindCaps result: $other")
     }
   }
 

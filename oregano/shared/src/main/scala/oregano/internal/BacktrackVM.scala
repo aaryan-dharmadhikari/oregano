@@ -95,7 +95,7 @@ object BacktrackVM {
         // one unanchored pass of the Pike VM rather than the anchored machine once per
         // start position: same answer, linear instead of O(n^2 m) -- see RE2Machine.find
         def linearFrom(from: Int): Boolean =
-            if (from > len) false else RE2Machine(prog).find(input.subSequence(from, len))
+            if (from > len) false else RE2Machine(prog).find(input, from)
 
         var start = 0
         while (start <= len) {
